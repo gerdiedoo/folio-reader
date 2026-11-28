@@ -110,3 +110,9 @@ The updated Android smoke journey checks completion, Finished membership, absenc
 from Continue Reading, annual count, restart persistence and return to Reading
 before its text-entry/search journey. A compile success alone does not establish
 these native results. Both workflows allow twelve minutes for the expanded journey.
+
+Main migration status was reported as unknown. Run [the read-only setup check](main-backend-check.sql)
+in the main project's SQL Editor first. Share only its check/result rows. A CHECK
+SETUP result calls for reviewing the existing migrations; it does not authorize
+blindly reapplying them. All PASS results still need the signed-in two-account
+behavior checks and Google consent/return test.
