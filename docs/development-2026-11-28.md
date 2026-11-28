@@ -116,3 +116,16 @@ in the main project's SQL Editor first. Share only its check/result rows. A CHEC
 SETUP result calls for reviewing the existing migrations; it does not authorize
 blindly reapplying them. All PASS results still need the signed-in two-account
 behavior checks and Google consent/return test.
+
+## Verified development build
+
+Application commit `2bb7b9d` passed [the development APK and full Android Guest
+journey](https://github.com/gerdiedoo/folio-reader/actions/runs/46179850724).
+The journey confirmed Finished membership, Continue Reading exclusion, annual
+count, restart persistence and returning to Reading, followed by search/layout,
+bookmark, reading-position recovery, reflection and archive-search checks.
+The installable [Folio Dev APK artifact](https://github.com/gerdiedoo/folio-reader/actions/runs/46179850724/artifacts/15277946300)
+contains `folio-dev.apk`. Local validation passed 678 Node regressions, thirteen
+disposable PostgreSQL checks, thirteen Android helper checks, TypeScript and
+Android/iOS Hermes exports. This evidence does not replace the live-account and
+real-phone checks listed above. Main was not promoted.
