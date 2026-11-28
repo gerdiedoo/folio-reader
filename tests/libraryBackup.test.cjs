@@ -25,7 +25,7 @@ test('matching-edition recovery resolves the passage after source pages have reg
  assert.equal(result.book.readingPosition.wordOffset, 2); assert.equal(result.book.currentLoc, 102);
  assert.deepEqual(result.book.readingPosition.anchor, anchor);
  assert.equal(result.book.readingPosition.scroll, undefined);
- assert.equal(result.book.currentChapter, '2'); assert.equal(result.book.progressPercent, 100);
+ assert.equal(result.book.currentChapter, '2'); assert.equal(result.book.progressPercent, 83);
  assert.equal(result.book.fileLocation, imported.fileLocation);
  assert.match(backupProgressNotice(result), /Restored the saved passage/);
 });
@@ -87,4 +87,10 @@ test('legacy completion status survives without inventing a source position or a
  assert.equal(sameWork.book.currentPage, 1); assert.equal(sameWork.book.readingPosition, undefined);
  const differentWork = restoreLibraryProgress({ ...imported, title: 'A different work' }, entry, pages);
  assert.equal(differentWork.book.isFinished, undefined);
+});
+
+test('matching a reading-copy backup prefers exact metadata and rejects ambiguous saved locations',()=>{
+ const original=libraryBackupEntry(readBook),copy={...original,title:'Book · Updated copy',readingPosition:undefined};
+ assert.equal(matchingLibraryBackupEntry(imported,[copy,original]),original);
+ assert.equal(matchingLibraryBackupEntry(imported,[original,{...original,currentPage:10}]),undefined);
 });

@@ -209,3 +209,11 @@ Screenshots are available in `folio-android-evidence`; capture is not a visual
 review or TalkBack test. The installable update is the `folio-dev-apk` artifact
 on that run. Main remains at `653ac5e`; no schema change is required by this UI
 update.
+
+## Completion and remaining-critique batch — 28 November 2026
+
+See [the current implementation and verification scope](development-2026-11-28.md)
+for completion repair, persistent activity dates, queued transfers, checked EPUB
+collections/language preferences, accessible passage shortcuts, scheduled reviews,
+previewed reading-copy upgrades, corpus/performance checks and account diagnostics.
+The separate main-project and signed-in device checks remain explicit gates.

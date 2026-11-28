@@ -47,6 +47,8 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
       insert into public.reading_settings(id) values ('legacy');`);
     await t.test('canonical schema matches the migration and applies twice without deleting shared records', () => {
       assert.equal(fs.readFileSync(path.join(root, 'supabase/schema.sql'), 'utf8'), migration);
+      const missingSetup = sql(fs.readFileSync(path.join(root,'docs/main-backend-check.sql'),'utf8'));
+      assert.match(missingSetup,/CHECK SETUP/);
       sql(migration); sql(migration);
       for (const table of tables) sql(check(`(select count(*) = 1 from public.${table})`, `Lost legacy ${table}`));
     });
@@ -134,6 +136,10 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
       assert.equal(outputs.filter(value=>/"accepted"\s*:\s*true/.test(value)).length,1);
       assert.equal(outputs.filter(value=>/"accepted"\s*:\s*false/.test(value)).length,1);
       sql(check("(select revision=1 from public.folio_records where kind='book' and id='race')",'Competing writes advanced the same base twice'));
+    });
+    await t.test('read-only deployment audit reports installed isolation and revision objects without exposing records',()=>{
+      const report=sql(fs.readFileSync(path.join(root,'docs/main-backend-check.sql'),'utf8'));
+      assert.match(report,/PASS/);assert.doesNotMatch(report,/CHECK SETUP/);
     });
   } finally {
     try { if (created) docker('rm', '-f', container); } catch { /* Nothing created or already removed. */ }

@@ -1,3 +1,4 @@
+import { reviewCard } from './vocabularyReview';
 import { canonical as stableValue } from './stableValue';
 import { withArchiveLock } from './archiveQueue';
 import type { LexiconEntry } from '../types';
@@ -24,6 +25,9 @@ export function validLexiconEntry(value: unknown): value is StoredEntry {
     ['phonetic', 'partOfSpeech', 'contextPassage', 'chapter'].every(key => value[key] == null || typeof value[key] === 'string') &&
     (value.page === undefined || Number.isSafeInteger(value.page) && Number(value.page) >= 1) &&
     (value.anchor === undefined || validSourceAnchor(value.anchor)) &&
+    ['reviewedAt','nextReviewAt'].every(key => value[key] === undefined || typeof value[key] === 'string' && Number.isFinite(Date.parse(value[key]))) &&
+    (value.reviewCount === undefined || Number.isSafeInteger(value.reviewCount) && Number(value.reviewCount) >= 0) &&
+    (value.reviewIntervalDays === undefined || typeof value.reviewIntervalDays === 'number' && value.reviewIntervalDays >= 0 && value.reviewIntervalDays <= 180) &&
     Number.isInteger(value.masteryLevel) && (value.masteryLevel as number) >= 1 && (value.masteryLevel as number) <= 5;
 }
 function canonical(entry: StoredEntry): LexiconEntry {
@@ -69,7 +73,7 @@ export function createLexiconArchive(storage: ArchiveStorage) {
     }),
     mastery: (id: string, level: number) => update(current => {
       if (!Number.isInteger(level) || level < 1 || level > 5 || !current.items.some(item => item.id === id)) throw new Error('This mastery change is unavailable.');
-      return { ...current, items: current.items.map(item => item.id === id ? { ...item, masteryLevel: level } : item) };
+      return { ...current, items: current.items.map(item => item.id === id ? reviewCard(item, level) : item) };
     }),
     removeBook: (bookId: string) => update(current => {
       if (!bookId) throw new Error('Invalid book.');

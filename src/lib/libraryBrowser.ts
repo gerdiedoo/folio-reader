@@ -1,3 +1,4 @@
+import { isBookFinished, bookActivityDate } from './bookStatus';
 import type { Book } from '../types';
 import type { LibraryRecoveryBook } from './catalog';
 
@@ -23,17 +24,17 @@ export function hasReadingHistory(book: Book): boolean {
     Boolean(book.readingPosition && Number.isInteger(book.readingPosition.pageNumber) && book.readingPosition.pageNumber > 0);
 }
 export function displayedBookProgress(book: Book): number {
-  return book.isFinished ? 100 : hasReadingHistory(book) ? bookProgress(book.progressPercent) : 0;
+  return isBookFinished(book) ? 100 : hasReadingHistory(book) ? bookProgress(book.progressPercent) : 0;
 }
 export function libraryBookStatus(book: Book): string {
-  if (book.isFinished) return 'Finished';
+  if (isBookFinished(book)) return 'Finished';
   if (hasReadingHistory(book)) return `Reading, ${bookProgress(book.progressPercent)}%`;
   return book.isWantToRead ? 'Want to read' : 'Not started';
 }
 
 /** Only books with text on this device can be offered as Continue Reading. */
 export function continueReadingBook(books: Book[], available: ReadonlySet<string>): Book | undefined {
-  return books.filter(book => !book.isFinished && available.has(book.id) && hasReadingHistory(book))
+  return books.filter(book => !isBookFinished(book) && available.has(book.id) && hasReadingHistory(book))
     .sort((a, b) => readingDate(b.lastOpened) - readingDate(a.lastOpened))[0];
 }
 
@@ -42,8 +43,8 @@ export function browseLibrary(books: Book[], recovery: LibraryRecoveryBook[], qu
   const visible = books.filter(book => {
     if (!matches(book, terms)) return false;
     switch (filter) {
-      case 'reading': return !book.isFinished && hasReadingHistory(book);
-      case 'finished': return Boolean(book.isFinished);
+      case 'reading': return !isBookFinished(book) && hasReadingHistory(book);
+      case 'finished': return Boolean(isBookFinished(book));
       case 'downloaded': return available.has(book.id);
       case 'want': return Boolean(book.isWantToRead);
       default: return true;
@@ -52,7 +53,7 @@ export function browseLibrary(books: Book[], recovery: LibraryRecoveryBook[], qu
   const compare = (a: { title: string; progressPercent?: number }, b: { title: string; progressPercent?: number }) =>
     sort === 'title' ? folded(a.title).localeCompare(folded(b.title))
       : sort === 'progress' ? bookProgress(b.progressPercent) - bookProgress(a.progressPercent) : 0;
-  visible.sort(sort === 'recent' ? (a, b) => readingDate(b.lastOpened) - readingDate(a.lastOpened)
+  visible.sort(sort === 'recent' ? (a, b) => bookActivityDate(b) - bookActivityDate(a)
     : sort === 'progress' ? (a, b) => displayedBookProgress(b) - displayedBookProgress(a) : compare);
   // Recovery rows have no reliable last-read timestamp and do not claim to be downloaded.
   const missing = filter === 'all' ? recovery.filter(book => matches(book, terms)).sort(compare) : [];

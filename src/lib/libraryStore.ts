@@ -1,3 +1,4 @@
+import { isBookFinished } from './bookStatus';
 import { withArchiveLock } from './archiveQueue';
 import type { Book } from '../types';
 interface Storage {
@@ -10,14 +11,14 @@ interface LibraryArchive { version: 1; books: Book[]; removedBookIds: string[]; 
 const KEY = 'libraryArchive';
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 export function validLibraryBook(value: unknown): value is Book {
-  return record(value) && typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value.id) &&
+  return record(value) && ['isFinished','isWantToRead','isDownloaded'].every(key => value[key] === undefined || typeof value[key] === 'boolean') && (value.contentVersion === undefined || Number.isSafeInteger(value.contentVersion) && Number(value.contentVersion) > 0) && (value.readingCopyOf === undefined || typeof value.readingCopyOf === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value.readingCopyOf)) && ['addedAt','completedAt'].every(key => value[key] === undefined || typeof value[key] === 'string' && Number.isFinite(Date.parse(value[key]))) && typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value.id) &&
     typeof value.title === 'string' && typeof value.author === 'string' && typeof value.coverUrl === 'string' &&
     Number.isSafeInteger(value.currentPage) && Number(value.currentPage) > 0 && Number.isSafeInteger(value.totalPages) && Number(value.totalPages) >= 0 &&
     typeof value.progressPercent === 'number' && Number.isFinite(value.progressPercent) && value.progressPercent >= 0 && value.progressPercent <= 100;
 }
 function books(value: unknown): Book[] {
   if (!Array.isArray(value) || !value.every(validLibraryBook) || new Set(value.map(book => book.id)).size !== value.length) throw Error('The saved library could not be read. Existing data has been kept.');
-  return value.map(book => ({ ...book }));
+  return value.map(book => isBookFinished(book) ? { ...book, isFinished: true, ...(!book.completedAt && Number.isFinite(Date.parse(book.lastOpened)) ? { completedAt: book.lastOpened } : {}) } : { ...book });
 }
 /** All mutations read the latest durable state inside a queue shared by account/store key. */
 export function createLibraryStore(storage: Storage) {
@@ -54,6 +55,7 @@ export function createLibraryStore(storage: Storage) {
       const previous = current.books.find(book => book.id === id);
       if (!previous) throw Error('This book is no longer in the saved library.');
       const next = { ...previous, ...patch, id };
+      if (next.isFinished) { next.progressPercent = 100; next.minutesLeft = 0; }
       if (!validLibraryBook(next)) throw Error('This book change could not be saved.');
       return { ...current, books: current.books.map(book => book.id === id ? next : book) };
     }),
@@ -83,5 +85,5 @@ export function createLibraryStore(storage: Storage) {
 }
 export function readingFields(book: Book): Partial<Book> {
   return { currentPage: book.currentPage, currentChapter: book.currentChapter, currentLoc: book.currentLoc, progressPercent: book.progressPercent,
-    lastOpened: book.lastOpened, readingPosition: book.readingPosition, minutesLeft: book.minutesLeft, isFinished: book.isFinished };
+    lastOpened: book.lastOpened, readingPosition: book.readingPosition, minutesLeft: book.minutesLeft };
 }

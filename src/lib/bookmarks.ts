@@ -57,6 +57,7 @@ export function createBookmarkStore(storage: BookmarkStorage, storageKey = STORA
   });
   return {
     load,
+    ensure: (bookmark: Bookmark) => { const [valid] = readBookmarks(JSON.stringify([bookmark])); return update(current => current.some(item => item.id === valid.id) ? current : [...current, valid]); },
     toggle: (bookmark: Bookmark) => update(current => current.some(item => item.id === bookmark.id)
       ? current.filter(item => item.id !== bookmark.id) : [...current, bookmark]),
     remove: (id: string) => update(current => current.filter(item => item.id !== id)),

@@ -26,6 +26,9 @@ interface ProfileModalProps {
   onExportSafetyCopy?: (includeOriginals: boolean) => void;
   onRestoreSafetyCopy?: (copy: PreparedBackup, preferences: boolean, recoverMatching?: boolean) => void;
   syncSummary?: string;
+  onSyncNow?: () => void;
+  syncBusy?: boolean;
+  lastVerifiedAt?: number | null;
   onReviewConflicts?: () => void;
   showToast: (msg: string) => void;
 }
@@ -62,7 +65,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onBackupLibrary,
   onRestoreLibrary,
   onChooseSafetyCopy, onExportSafetyCopy, onRestoreSafetyCopy,
-  syncSummary, onReviewConflicts,
+  syncSummary, onReviewConflicts, onSyncNow, syncBusy, lastVerifiedAt,
   showToast,
 }) => {
   const colors = useAppTheme();
@@ -163,6 +166,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <Text style={[styles.backupDescription, { color: colors.onSurface }]}>Your older library is preserved on this device.</Text>
             <Text style={styles.backupDescription}>It hasn’t been assigned to this reading space. Guest and accounts keep separate books and notes. Keep this app installed while reviewing Account help.</Text>
           </View>}
+          {lastVerifiedAt && <Text style={styles.backupDescription}>Last account check: {new Date(lastVerifiedAt).toLocaleString()}</Text>}
+          {onSyncNow && <Pressable accessibilityRole="button" accessibilityLabel="Check account synchronization" disabled={busy || syncBusy} accessibilityState={{ disabled: busy || syncBusy, busy: syncBusy }} onPress={() => { if (!busy && !syncBusy) onSyncNow(); }} style={styles.helpRow}><Text style={styles.helpText}>{syncBusy ? 'Checking synchronization…' : 'Check synchronization'}</Text></Pressable>}
           {syncSummary && <Text accessibilityLiveRegion="polite" style={styles.backupDescription}>{syncSummary}</Text>}
           {onReviewConflicts && <Pressable accessibilityRole="button" accessibilityLabel="Review account changes" disabled={busy} onPress={() => { if (!pending.current) onReviewConflicts(); }} style={styles.helpRow}><Text style={styles.helpText}>Review conflicting versions</Text></Pressable>}
 

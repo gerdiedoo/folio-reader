@@ -1,3 +1,4 @@
+import { sentenceRange } from '../lib/passageSelection';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { F, type } from '../theme';
@@ -165,6 +166,15 @@ export const PassageSheet: React.FC<PassageSheetProps> = ({
         Tap a word to start, then tap another to extend the selection.
       </Text>
 
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingHorizontal: 16 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Select entire passage" disabled={saving || !tokens.length} onPress={() => { if (!pending.current && tokens.length) setRange({ a: 0, b: tokens.length - 1 }); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ ...type.labelSm, color: colors.primary }}>Select passage</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Select sentence" disabled={saving || !tokens.length} onPress={() => { if (!pending.current) setRange(sentenceRange(tokens.map(token => token.word), range?.a)); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ ...type.labelSm, color: colors.primary }}>Sentence</Text></Pressable>
+        {range && <Pressable accessibilityRole="button" accessibilityLabel="Clear passage selection" disabled={saving} onPress={() => { if (!pending.current) setRange(null); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ ...type.labelSm, color: colors.primary }}>Clear</Text></Pressable>}
+      </View>
+      {range && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingHorizontal: 16 }}>
+        <Text accessibilityLiveRegion="polite" style={{ ...type.bodySm, color: colors.muted }}>Words {range.a + 1}–{range.b + 1} of {tokens.length}</Text>
+        {[{ label: 'Extend selection backward', change: -1 }, { label: 'Extend selection forward', change: 1 }].map(action => <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} disabled={saving} onPress={() => { if (!pending.current) setRange(previous => previous ? { a: action.change < 0 ? Math.max(0, previous.a - 1) : previous.a, b: action.change > 0 ? Math.min(tokens.length - 1, previous.b + 1) : previous.b } : null); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ ...type.labelSm, color: colors.primary }}>{action.change < 0 ? '← Extend' : 'Extend →'}</Text></Pressable>)}
+      </View>}
       <ScrollView style={styles.passageScroll} contentContainerStyle={styles.passageBox} keyboardShouldPersistTaps="handled">
         <Text style={styles.passage}>{rendered}</Text>
       </ScrollView>

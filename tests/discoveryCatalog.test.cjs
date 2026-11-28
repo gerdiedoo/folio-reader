@@ -186,3 +186,8 @@ test('cancelled trending results cannot populate the catalog or its persistent c
  const pending=f.search({cache:{read:async()=>undefined,write:async()=>{writes++;}}},ctrl.signal);await flush();ctrl.abort();finish({works:[doc()]});
  await assert.rejects(pending,{name:'AbortError'});assert.equal(writes,0);
 });
+
+test('an explicit deeper EPUB check searches later provider pages with a bounded request count',async()=>{
+ const pages=[];const f=fixture({search:async opts=>{pages.push(opts.page);return {books:opts.page===2?[edition(opts.source)]:[],hasMore:true,total:50};}});
+ const result=await f.checkSource(work(), 'gutenberg',undefined,{}, {pages:3});assert.equal(result.state,'available');assert.deepEqual(pages,[1,2,3]);
+});

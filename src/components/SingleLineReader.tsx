@@ -14,6 +14,7 @@ interface SingleLineReaderProps {
   chapterPages: BookContentPage[];
   initialPageNumber: number;
   initialWordOffset?: number;
+  onFinishedChapter?: () => void;
   onPositionChange: (page: BookContentPage, wordOffset: number) => void;
   playbackBlocked?: boolean;
   settings: ReadingSettings;
@@ -31,7 +32,7 @@ export const SingleLineReader: React.FC<SingleLineReaderProps> = ({
   chapterPages,
   initialPageNumber,
   initialWordOffset = 0,
-  onPositionChange,
+  onPositionChange, onFinishedChapter,
   playbackBlocked = false,
   settings,
   onExit,
@@ -78,10 +79,11 @@ export const SingleLineReader: React.FC<SingleLineReaderProps> = ({
     return () => subscription.remove();
   }, []);
 
+  const finishedCallback = useRef(onFinishedChapter); finishedCallback.current = onFinishedChapter;
   // One cancellable tick at a time. Returning to the app never starts playback.
   useEffect(() => {
     if (!isPlaying || !foreground.current || playbackBlocked || words.length < 2) return;
-    if (currentIndex >= words.length - 1) { setIsPlaying(false); return; }
+    if (currentIndex >= words.length - 1) { setIsPlaying(false); finishedCallback.current?.(); return; }
     const id = setTimeout(() => {
       if (foreground.current && !blockedRef.current) setCurrentIndex(index => Math.min(words.length - 1, index + 1));
     }, intervalMs);

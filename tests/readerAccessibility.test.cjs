@@ -102,6 +102,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     'react-native': native,
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' }, performAndroidHapticsAsync: async () => {}, impactAsync: async () => {} },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    '../lib/useBookDownloads': { useBookDownloads: () => undefined },
     '../AppTheme': { useAppTheme: () => palette },
     '../../AppTheme': { useAppTheme: () => palette },
     '../MotionPreferences': { useReducedMotion: () => reducedMotion },
@@ -1268,7 +1269,7 @@ test('mastery ratings stay pending until confirmed and a failed save keeps the r
   assert.ok(elements(root).some(node => typeof node.props?.children === 'string' && node.props.children.includes('Couldn’t save mastery')));
   const retry = labelled(root, 'Good: mastery 3 of 5').onPress(); resolve(true); await retry;
   assert.equal(closed, 1);
-  assert.deepEqual(toasts, ['Mastery level 3/5 saved on this device']);
+  assert.deepEqual(toasts, ['Vocabulary review saved. Your next review is scheduled.']);
   h.unmount();
 });
 
@@ -1889,6 +1890,7 @@ function libraryHarness(overrides = {}, { picker, parse } = {}) {
   let pickerCalls = 0, failFeedback = false;
   const h = harness({ runEffects: true, moduleMocks: {
     'expo-document-picker': { getDocumentAsync: async () => { pickerCalls++; return picker ? picker() : { canceled: true }; } },
+    '../lib/useBookDownloads': { useBookDownloads: () => undefined },
     'expo-image-picker': {}, '../lib/epubParser': { parseEpubFile: parse },
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' },
       performAndroidHapticsAsync: async value => { hapticCalls.push(value); if (failFeedback) throw Error('Haptics unavailable'); }, impactAsync: async value => { hapticCalls.push(value); } },
@@ -3102,10 +3104,11 @@ test('a confirmed local EPUB import clears hidden filters and reveals the unread
   const book = { id: 'new-import', title: 'Newly imported', author: 'A Writer', lastOpened: 'Not yet read', progressPercent: 0, currentPage: 1 };
   const pages = [{ pageNumber: 1 }];
   f = libraryHarness({ onAddEpubBook: async (saved, text) => {
-    assert.equal(saved, book); assert.equal(text, pages);
+    assert.equal(saved.id, book.id); assert.equal(text, pages);
     await new Promise(done => { confirm = done; });
     f.props.books = [saved, ...f.props.books]; f.props.availableBookIds.push(saved.id);
   } }, { picker: async () => ({ assets: [{ uri: 'file:///picked.epub', name: 'picked.epub' }] }), parse: async () => ({ book, pages }) });
+  f.h.elapse(Date.parse('2026-11-28T12:00:00Z'));
   let root = f.render(); await flushNative();
   pressLibraryFilter(root, 'Finished'); labelled(root, 'Sort Library by Title').onPress(); root = f.render();
   const importing = labelled(root, 'Import EPUB').onPress(); await flushNative(); root = f.render();
@@ -3138,6 +3141,7 @@ test('catalog imports reveal the saved book in the library after returning from 
   let f;
   const book = { id: 'catalog-new', title: 'Downloaded book', author: 'A Writer', lastOpened: 'Not yet read', progressPercent: 0, currentPage: 1 };
   f = libraryHarness({ onAddEpubBook: async saved => { f.props.books = [...f.props.books, saved]; f.props.availableBookIds.push(saved.id); } });
+  f.h.elapse(Date.parse('2026-11-28T12:00:00Z'));
   let root = f.render(); pressLibraryFilter(root, 'Finished'); root = f.render(); labelled(root, 'Browse books').onPress(); root = f.render();
   const browse = elements(root).find(node => node.type === 'BrowseBooksScreen').props;
   await browse.onAddEpubBook(book, [{ pageNumber: 1 }]); browse.onClose(); root = f.render();
@@ -3189,4 +3193,52 @@ test('download progress stays visible across book details, results and preparati
   labelled(root, 'Back to books').onPress(); root = f.render(); assert.equal(progress(root).percent, 62);
   finish('file:///cache/book.epub'); await flushNative(); fireNativeTimer(f.h, 60); await flushNative(); root = f.render();
   assert.equal(progress(root).phase, 'preparing'); confirm(); await flushNative(); root = f.render(); assert.equal(progress(root), undefined); f.h.unmount();
+});
+
+test('Scroll completion requires a user gesture, a measured final cell and the actual content end', () => {
+  const completions=[];const f=scrollingReader({onSetBookFinished:async(...args)=>{completions.push(args);return true;}});
+  f.viewport(650,4000);f.measure(8,0,1000);
+  const end={nativeEvent:{contentOffset:{y:3350},layoutMeasurement:{height:650},contentSize:{height:4000}}};
+  f.list().onScrollEndDrag(end);assert.equal(completions.length,0);
+  f.list().onScrollBeginDrag(scrolled(0));f.list().onScrollEndDrag(end);assert.equal(completions.length,0);
+  f.measure(12,3000,1000);f.list().onScrollEndDrag({...end,nativeEvent:{...end.nativeEvent,contentOffset:{y:3000}}});assert.equal(completions.length,0);
+  f.list().onScrollEndDrag(end);assert.deepEqual(completions,[['reading-book',true]]);f.list().onMomentumScrollEnd(end);assert.equal(completions.length,1);f.h.unmount();
+});
+test('Library completion controls target the chosen book and legacy completed books leave Continue Reading',async()=>{
+  const writes=[];const f=libraryHarness({selectedBookId:'Amber',onSetBookFinished:async(...args)=>{writes.push(args);return true;}});let root=f.render();
+  labelled(root,'Mark book as finished').onPress();assert.deepEqual(writes,[['Amber',true]]);
+  f.props.books=f.props.books.map(book=>book.id==='Amber'?{...book,totalPages:10,currentPage:10,progressPercent:100}:book);root=f.render();
+  assert.ok(labelled(root,'Mark book as reading'));f.props.selectedBookId=null;root=f.render();labelled(root,'Finished').onPress();root=f.render();
+  assert.equal(libraryRows(root).length,1);assert.match(libraryRows(root)[0].props.accessibilityLabel,/Amber.*Finished/);f.h.unmount();
+});
+test('quick passage and sentence selection copy the exact range and allow accessible extension',()=>{
+  const h=harness({runEffects:true}),{PassageSheet}=h.load('../src/components/PassageSheet.tsx');const copied=[];
+  const props={text:'The first sentence. A second line.',onClose(){},onHighlight:async()=>true,onSaveNote:async()=>true,onDefine(){},onCopy:text=>copied.push(text)};
+  let root=h.render(PassageSheet,props);labelled(root,'Select sentence').onPress();root=h.render(PassageSheet,props);
+  const copy=()=>elements(root).find(node=>node.props?.label==='Copy').props.onPress();copy();assert.equal(copied.at(-1),'The first sentence.');
+  labelled(root,'Extend selection forward').onPress();root=h.render(PassageSheet,props);copy();assert.equal(copied.at(-1),'The first sentence. A');
+  labelled(root,'Select entire passage').onPress();root=h.render(PassageSheet,props);copy();assert.equal(copied.at(-1),props.text);h.unmount();
+});
+test('Notebook offers only due cards for scheduled review while retaining all vocabulary',()=>{
+  const opened=[],f=notebookHarness({lexicon:[vocabularyCard('due'),vocabularyCard('later',{nextReviewAt:'2099-01-01T00:00:00Z'})],onOpenFlashcard:card=>opened.push(card.id)});
+  let root=f.h.render(f.NotebookView,f.props);labelled(root,'Review 1 due vocabulary card').onPress();assert.deepEqual(opened,['due']);
+  f.props.lexicon=[{...f.props.lexicon[0],nextReviewAt:'2099-01-01T00:00:00Z'},f.props.lexicon[1]];root=f.h.render(f.NotebookView,f.props);assert.equal(labelled(root,'Review 0 due vocabulary cards').disabled,true);assert.match(renderedText(root),/up to date/);f.h.unmount();
+});
+test('queued downloads can leave Browse and add another book without cancelling the worker',async()=>{
+  const events=[];const f=catalogHarness();f.props.downloads={jobs:[{id:'other',item:{...f.item,id:'other'},state:'downloading',progress:35}],enqueue:async book=>events.push(['enqueue',book.id]),cancel:()=>events.push(['cancel']),retry:async()=>{},remove:async()=>{}};
+  f.render();await flushNative();let root=f.render();freeBookRow(f,root).onDetails(f.item);f.render();await flushNative();root=f.render();
+  const add=labelled(root,'Add A Book to library');assert.equal(add.disabled,false);add.onPress();await flushNative();assert.deepEqual(events,[['enqueue','gutenberg-1']]);assert.equal(f.calls.downloads.length,0);
+  root=f.render();labelled(root,'Back to books').onPress();root=f.render();labelled(root,'Back to library').onPress();f.h.unmount();assert.equal(events.some(event=>event[0]==='cancel'),false);
+});
+test('upgrade preview blocks duplicate commits and cancellation until acknowledgement and ignores late completion',async()=>{
+  const h=harness({runEffects:true}),{ReadingUpgradeSheet}=h.load('../src/components/ReadingUpgradeSheet.tsx');let finish,calls=0,cancelled=0;
+  const props={draft:{book:{title:'Book'},highlights:[],vocabulary:[],bookmarks:[],skipped:2},onCancel:()=>cancelled++,onConfirm:()=>{calls++;return new Promise(done=>{finish=done;});}};
+  let root=h.render(ReadingUpgradeSheet,props);const commit=labelled(root,'Create updated reading copy');commit.onPress();commit.onPress();root=h.render(ReadingUpgradeSheet,props);root.props.onClose();assert.equal(calls,1);assert.equal(cancelled,0);
+  h.unmount();const writes=h.stateWrites();finish();await flushNative();assert.equal(h.stateWrites(),writes);
+});
+
+test('a hidden Library renders no shelf and cannot intercept the reader Back action',()=>{
+ const f=libraryHarness({selectedBookId:'Amber'});f.render();assert.equal(f.h.hardwareBack(),true);
+ f.props.visible=false;const hidden=f.render();assert.equal(hidden,null);assert.equal(f.h.hardwareBack(),false);
+ f.props.visible=true;const shown=f.render();assert.ok(labelled(shown,'Read Amber'));f.h.unmount();
 });

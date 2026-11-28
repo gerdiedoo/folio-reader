@@ -68,6 +68,8 @@ def reveal_library_book(label):
         time.sleep(.5)
     raise AssertionError(f'Imported Library book has no exposed tap point: bounds={box}, tabs={tab_top}, screen={width}x{height}')
 def screenshot(name): (OUT/(name+'.png')).write_bytes(adb('exec-out','screencap','-p'))
+def memory_snapshot(name): (OUT/(name+'-memory.txt')).write_bytes(adb('shell','dumpsys','meminfo',PACKAGE))
+
 def launch():
     result=adb('shell','am','start','-W','-n',PACKAGE+'/.MainActivity')
     with (OUT/'launch-timing.txt').open('ab') as f:f.write(result+b'\n')
@@ -194,6 +196,22 @@ def check_google_books_key():
     tap('Remove Google Books key');find('Connect Google Books')
     screenshot('02e-google-books-key-removed');tap('Back to library')
 
+def check_book_completion():
+    point=reveal_library_book('Folio device journey by Folio test fixture.');adb('shell','input','tap',*map(str,point));time.sleep(.4)
+    tap('Mark book as finished');find('Mark book as reading')
+    tap('Back to Library');tap('Finished');find('Folio device journey by Folio test fixture.',contains=True)
+    tap('All Books');find('1 book finished this year')
+    assert not any('Resume Folio device journey' in node.get('content-desc','') for node in nodes()), 'Finished book remains in Continue reading'
+    finished=pause_snapshot();assert finished.get('isFinished') is True and finished.get('progressPercent')==100 and finished.get('completedAt'), 'Finished state was not durably acknowledged'
+    adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');tap('Finished');find('Folio device journey by Folio test fixture.',contains=True)
+    screenshot('10-finished-book-after-restart')
+    point=reveal_library_book('Folio device journey by Folio test fixture.');adb('shell','input','tap',*map(str,point));time.sleep(.4)
+    tap('Mark book as reading');find('Mark book as finished');tap('Back to Library');tap('Reading');find('Folio device journey by Folio test fixture.',contains=True)
+    screenshot('11-book-marked-reading-again')
+    returned=pause_snapshot();assert returned.get('isFinished') is False, 'Return to Reading did not persist'
+    launch();find('Folio Library');tap('All Books')
+    (OUT/'completion-check.json').write_text(json.dumps({'passed':True,'checks':['Finished membership','Continue Reading exclusion','annual count','completion restart persistence','return to Reading persisted']},indent=2))
+
 def run():
     ensure_emulator_root()
     launch();find('Folio Library',timeout=60)
@@ -221,14 +239,15 @@ def run():
         tap('Downloads')
         tap('folio-device-journey.epub')
     find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
+    check_book_completion()
     check_library_search()
     check_free_books_controls()
     check_google_books_key()
     book_point=reveal_library_book('Folio device journey by Folio test fixture.')
-    screenshot('02-imported-library')
+    screenshot('02-imported-library');memory_snapshot('02-imported-library')
     adb('shell','input','tap',*map(str,book_point));time.sleep(.4)
     tap('Read Folio device journey')
-    find('Scroll reading mode');find('Circle on warm paper');screenshot('03-rich-reader')
+    find('Scroll reading mode');find('Circle on warm paper');screenshot('03-rich-reader');memory_snapshot('03-rich-reader')
     tap('Save bookmark for this passage')
     find('Remove bookmark from this passage')
     # A real native list scroll produces a source word anchor plus same-layout pixels.
@@ -255,7 +274,7 @@ def run():
     find('Open book details for Folio device journey by Folio test fixture')
     screenshot('09-archive-search-results')
     tap('Open book details for Folio device journey by Folio test fixture');find('Read Folio device journey')
-    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation'],'talkback':'requires phone testing','book':before['id']},indent=2))
+    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading'],'talkback':'requires phone testing','book':before['id']},indent=2))
 try:run()
 except Exception as error:
     try:
@@ -263,7 +282,8 @@ except Exception as error:
         labels=[node.get('content-desc') or node.get('text') for node in snapshot]
         inputs=[node.attrib for node in snapshot if node.get('class','').endswith('EditText')]
         runtime=adb('logcat','-d','-v','brief','ReactNativeJS:V','AndroidRuntime:E','*:S',check=False).decode(errors='replace')[-2200:]
-        message=json.dumps({'error':str(error),'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
+        completion=json.loads((OUT/'completion-check.json').read_text()) if (OUT/'completion-check.json').exists() else None
+        message=json.dumps({'error':str(error),'completion':completion,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
         print('::error title=Android reading journey failed::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
     except Exception:pass
     try:screenshot('failure')

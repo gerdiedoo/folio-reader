@@ -117,6 +117,7 @@ export async function restorePortableBackup(storage: Storage, backup: PreparedBa
       if (!matched.has(id) && (library.books.some(book => book.id === id) || library.removedBookIds.includes(id))) throw Error('This recovery copy already exists. Choose the file again to make a new copy.');
       const existing = matched.has(id) ? library.books.find(book => book.id === id) : undefined;
       const book = { ...portableBook(item.book), ...existing, id, isDownloaded: existing?.isDownloaded || Boolean(item.pages) };
+      if (!existing && book.readingCopyOf) book.readingCopyOf = links.get(book.readingCopyOf) || (recoverMatching && library.books.some(parent => parent.id === book.readingCopyOf) ? book.readingCopyOf : relatedId(book.readingCopyOf));
       created.push(book); // Track partial file writes for cleanup before the journal exists.
       for (const key of ['pages', 'epub', 'cover'] as const) {
         const path = item[key]; if (!path) continue;

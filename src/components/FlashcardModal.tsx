@@ -51,7 +51,7 @@ export const FlashcardModal: React.FC<FlashcardModalProps> = ({
       const saved = await onUpdateMastery(id, level);
       if (!isCurrent()) return;
       if (saved) {
-        showToast(`Mastery level ${level}/5 saved on this device`);
+        showToast('Vocabulary review saved. Your next review is scheduled.');
         onClose();
       } else setSaveError('Couldn’t save mastery on this device. Your card is still open; try the rating again.');
     } catch {

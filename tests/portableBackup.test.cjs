@@ -341,3 +341,10 @@ test('matching recovery preserves original identities on a new device and never 
  const blocked=store();blocked.set('libraryArchive',{version:1,books:[],removedBookIds:['a'],pendingFileRemovals:[]});
  await restorePortableBackup(blocked.storage,copy,fileStore(),false,'removed',true);const saved=await readBackupSnapshot(blocked.storage);assert.equal(saved.books.length,0);assert.equal(saved.highlights.length,0);
 });
+
+test('portable copies remap reading-copy ancestry while keeping completion dates and schedules',async()=>{
+ const source=snapshot();source.books=[{...book('a'),isFinished:true,progressPercent:100,completedAt:'2026-11-21T00:00:00Z'},{...book('b'),readingCopyOf:'a',isFinished:true,progressPercent:100,completedAt:'2026-11-21T00:00:00Z'}];
+ source.lexicon=[{...word,nextReviewAt:'2026-12-01T00:00:00Z',reviewedAt:'2026-11-21T00:00:00Z',reviewIntervalDays:10,reviewCount:1}];
+ const backup=await inspectPortableBackup(await buildPortableBackup(source,assets,true));const f=store();await restorePortableBackup(f.storage,backup,fileStore(),false,'ancestry');
+ const saved=await readBackupSnapshot(f.storage);assert.equal(saved.books[1].readingCopyOf,saved.books[0].id);assert.equal(saved.books[1].completedAt,'2026-11-21T00:00:00Z');assert.equal(saved.lexicon[0].nextReviewAt,'2026-12-01T00:00:00Z');
+});

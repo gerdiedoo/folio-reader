@@ -226,7 +226,7 @@ jobs:
         timeout-minutes: 15
         run: bash scripts/device-checks/start-emulator.sh
       - name: Exercise Android reading and recovery journey
-        timeout-minutes: 8
+        timeout-minutes: 12
         env:
           FOLIO_ANDROID_EVIDENCE: ${{ runner.temp }}/folio-android-evidence
         run: |

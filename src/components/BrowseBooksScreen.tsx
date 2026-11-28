@@ -1,3 +1,5 @@
+import { checkedBooks } from '../lib/checkedEditions';
+import type { DownloadControls } from './DownloadQueue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -38,6 +40,7 @@ import { BookShelfLoading } from './BookShelfLoading';
 import { BookDownloadProgress } from './BookDownloadProgress';
 
 interface Props {
+  downloads?: DownloadControls;
   storage: LocalStore;
   books: Book[];
   availableBookIds: readonly string[];
@@ -160,7 +163,7 @@ export const BookRow = React.memo<RowProps>(({ item, status, disabled, progressP
 // Screen
 // ---------------------------------------------------------------------------
 export const BrowseBooksScreen: React.FC<Props> = ({
-  storage,
+  storage, downloads,
   books,
   availableBookIds,
   viewMode,
@@ -191,6 +194,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       .catch(() => { if (current) { setKeyLoadError(true); setKeyLoading(false); } });
     return () => { current = false; };
   }, [keyStore, keyRetry]);
+  const [checkedOnly, setCheckedOnly] = useState(false);
   const [source, setSource] = useState<DiscoveryFilter>('all');
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeKind, setNoticeKind] = useState<'info' | 'recovery' | undefined>();
@@ -212,12 +216,21 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [added, setAdded] = useState<Record<string, string>>({});
-  const [active, setActive] = useState<{
+  const [localActive, setActive] = useState<{
     id: string;
     workId?: string;
     phase: 'downloading' | 'preparing';
     progressPercent: number | null;
   } | null>(null);
+  const queuedActive = downloads?.jobs.find(job => job.state === 'downloading' || job.state === 'preparing');
+  const active = downloads ? queuedActive ? { id: queuedActive.item.id, workId: queuedActive.item.discoveryWorkId, phase: queuedActive.state as 'downloading' | 'preparing', progressPercent: queuedActive.progress } : null : localActive;
+  useEffect(() => {
+    if (!downloads) return;
+    const completed = downloads.jobs.filter(job => job.state === 'added' && job.bookId);
+    setAdded(previous => ({ ...previous, ...Object.fromEntries(completed.flatMap(job => [[job.item.id, job.bookId!], ...(job.item.discoveryWorkId ? [[job.item.discoveryWorkId, job.bookId!]] : [])])) }));
+    const failed = downloads.jobs.filter(job => job.state === 'error');
+    setDownloadErrors(Object.fromEntries(failed.flatMap(job => [[job.item.id, job.error || 'Download failed'], ...(job.item.discoveryWorkId ? [[job.item.discoveryWorkId, job.error || 'Download failed']] : [])])));
+  }, [downloads?.jobs]);
   const [selectedBook, setSelectedBook] = useState<CatalogBook | null>(null);
   const [detailState, setDetailState] = useState<{ id: string; book?: CatalogBook; error?: string; loading: boolean } | null>(null);
   const [detailRetry, setDetailRetry] = useState(0);
@@ -238,7 +251,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const transfer = useRef<AbortController | null>(null);
   const phase = useRef<'downloading' | 'preparing' | null>(null);
   const close = () => {
-    if (phase.current === 'preparing') return;
+    if (!downloads && phase.current === 'preparing') return;
     transfer.current?.abort();
     onClose();
   };
@@ -285,6 +298,10 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setItems([]);
     setPage(1);
     setHasMore(false);
+    if (checkedOnly) {
+      void checkedBooks(storage).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('EPUBs checked in the last 24 hours on this device. Availability is rechecked in details.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
+      return () => ctrl.abort();
+    }
     if (source === 'google' && (sourceKeyLoading || !sourceGoogleKey)) {
       setLoading(sourceKeyLoading);
       return () => ctrl.abort();
@@ -317,7 +334,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       moreRequest.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache]);
+  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly]);
 
   // debounce the search box
   useEffect(() => {
@@ -361,6 +378,12 @@ export const BrowseBooksScreen: React.FC<Props> = ({
 
   // ---- download + import ----
   const downloadAndImport = async (item: CatalogBook) => {
+    if (downloads) {
+      try { await downloads.enqueue(item); showToast(`Queued “${item.title}”. You can keep reading.`); }
+      catch (error) { showToast(error instanceof Error ? error.message : 'Could not save this download.'); }
+      finally { pendingGet.current = false; }
+      return;
+    }
     let uri: string | null = null;
     const ctrl = new AbortController();
     transfer.current = ctrl;
@@ -409,8 +432,11 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   };
 
   const handleGet = (item: CatalogBook) => {
-    if (!alive.current || active || pendingGet.current) return;
+    if (!alive.current || (!downloads && active) || pendingGet.current) return;
     pendingGet.current = true;
+    if (downloads?.jobs.some(job => ['queued','downloading','preparing'].includes(job.state) && (job.item.id === item.id || item.discoveryWorkId && job.item.discoveryWorkId === item.discoveryWorkId))) {
+      pendingGet.current = false; showToast('This book is already queued. Choose another edition after it is saved.'); return;
+    }
     const existingBook = books.find((book) => normalizeTitle(book.title) === normalizeTitle(item.title));
     if (existingBook) {
       setDuplicateBook({ existing: existingBook, catalog: item });
@@ -445,7 +471,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     <BookRow
       item={item}
       status={statusOf(item)}
-      disabled={!!active}
+      disabled={!downloads && !!active}
       progressPercent={active?.id === item.id || active?.workId === item.id ? active?.progressPercent ?? null : null}
       onGet={onGet}
       inLibrary={inLibrary(item)}
@@ -487,23 +513,24 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       <Icon name="search" size={40} color={palette.secondaryFixedDim} />
       <Text style={styles.stateTitle}>No books found</Text>
       <Text style={styles.stateBody}>
-        {hasMore && source !== 'all' ? 'No EPUB listings on this page. Load more to check the next results, or try another search.' : `${query ? `Nothing matched “${query}”. ` : ''}Try an author’s name or a word from the title.`}
+        {checkedOnly ? 'Open book details to check EPUB sources. Available matches are kept here for 24 hours.' : hasMore && source !== 'all' ? 'No EPUB listings on this page. Load more to check the next results, or try another search.' : `${query ? `Nothing matched “${query}”. ` : ''}Try an author’s name or a word from the title.`}
       </Text>
     </View>
   );
 
   const newestSources = ['all', 'gutenberg', 'standard', 'archive', 'google'];
-  const sortOptions = SORT_OPTIONS.filter(option => option.id !== 'releaseDate' || newestSources.includes(source)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending now' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
+  const sortOptions = SORT_OPTIONS.filter(option => option.id !== 'releaseDate' || newestSources.includes(source)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: checkedOnly ? 'Recently checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending now' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
   const currentSortLabel = sortOptions.find(option => option.id === sortBy)?.label ?? 'Relevance';
-  const shortSortLabel = sortBy === 'releaseDate' ? 'Newest' : sortBy === 'popularity' ? source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Browse' : 'Trending' : ['gutenberg', 'standard', 'archive'].includes(source) ? 'Popular' : 'Default' : currentSortLabel;
+  const shortSortLabel = sortBy === 'releaseDate' ? 'Newest' : sortBy === 'popularity' ? checkedOnly ? 'Checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Browse' : 'Trending' : ['gutenberg', 'standard', 'archive'].includes(source) ? 'Popular' : 'Default' : currentSortLabel;
   const currentSubjectLabel = query || topicId === 'popular' ? 'All subjects' : topicLabel;
   const browserHeader = <View style={styles.browserControls}>
     <View>
       <ScrollView horizontal accessibilityLabel="EPUB source filters" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
-        {renderShelfChip(palette, 'All books', source === 'all', () => setSource('all'))}
-        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => { setSource(item.id); if (sortBy === 'releaseDate' && !newestSources.includes(item.id)) setSortBy('popularity'); }))}
+        {renderShelfChip(palette, 'All books', source === 'all' && !checkedOnly, () => { setCheckedOnly(false); setSource('all'); })}
+        {renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); })}
+        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => { setCheckedOnly(false); setSource(item.id); if (sortBy === 'releaseDate' && !newestSources.includes(item.id)) setSortBy('popularity'); }))}
       </ScrollView>
-      {source === 'google' && <Pressable onPress={() => setKeySetupOpen(true)} disabled={!!active}
+      {source === 'google' && <Pressable onPress={() => setKeySetupOpen(true)} disabled={!downloads && !!active}
         accessibilityRole="button" accessibilityLabel="Google Books setup" accessibilityState={{ disabled: !!active }} style={styles.smallAction}>
         <Text style={[styles.rowMeta, { color: palette.primary }]}>{keyLoading ? 'Checking saved key…' : keyLoadError ? 'Retry Google Books setup' : googleKey ? 'Google Books key saved · Manage' : 'Add your Google Books key'}</Text>
       </Pressable>}
@@ -531,7 +558,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     <View style={styles.countRow}>
       {!loading && !error && items.length > 0 ? (
         <Text style={styles.count}>
-          {query ? `Results for “${query}”` : collection === 'trending' ? 'Trending books' : topicId === 'popular' ? 'All subjects' : topicLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
+          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' ? 'Trending books' : topicId === 'popular' ? 'All subjects' : topicLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
         </Text>
       ) : <View style={{ flex: 1 }} />}
     </View>
@@ -595,7 +622,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           </View>
         </View>
 
-        {active && <BookDownloadProgress phase={active.phase} percent={active.progressPercent} onCancel={() => transfer.current?.abort()} />}
+        {active && <BookDownloadProgress phase={active.phase} percent={active.progressPercent} onCancel={() => downloads ? downloads.cancel() : transfer.current?.abort()} />}
         {/* Results */}
         <View style={{ flex: 1, width: '100%', maxWidth: 768, alignSelf: 'center' }}>
         <View style={{ flex: 1 }} pointerEvents={selectedBook ? 'none' : 'auto'}
@@ -652,9 +679,9 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               <Text style={[styles.btnText, { color: palette.white }]}>Read book</Text>
             </Pressable>
           ) : detailBook.catalogKind === 'work' ? null : (
-            <Pressable onPress={() => handleGet(detailBook)} disabled={!!active || detailBusy} accessibilityRole="button"
+            <Pressable onPress={() => handleGet(detailBook)} disabled={(!downloads && !!active) || detailBusy} accessibilityRole="button"
               accessibilityLabel={`${downloadErrors[detailBook.id] ? 'Retry downloading' : 'Add'} ${detailBook.title}${downloadErrors[detailBook.id] ? '' : ' to library'}`}
-              accessibilityState={{ disabled: !!active || detailBusy, busy: detailBusy }} style={[styles.btn, styles.btnFilled, !!active && { opacity: 0.6 }]}>
+              accessibilityState={{ disabled: (!downloads && !!active) || detailBusy, busy: detailBusy }} style={[styles.btn, styles.btnFilled, !!active && { opacity: 0.6 }]}>
               <Icon name={detailBusy ? 'sync' : 'download'} size={18} color={palette.white} spin={detailBusy} />
               <Text style={[styles.btnText, { color: palette.white }]}>{detailStatus === 'preparing' ? 'Preparing…' : detailStatus === 'downloading' ? 'Downloading…' : downloadErrors[detailBook.id] ? 'Retry download' : 'Add to Library'}</Text>
             </Pressable>
@@ -671,8 +698,8 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               </Pressable>
             </View>}
           </View>
-          {detailBook.catalogKind === 'work' && <EpubSources book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
-            disabled={!!active} activeId={active?.id} errors={downloadErrors} />}
+          {detailBook.catalogKind === 'work' && <EpubSources storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
+            disabled={!downloads && !!active} activeId={active?.id} errors={downloadErrors} />}
           {!!detailBook.languages?.length && <View style={styles.detailsSection}>
             <Text style={styles.detailsSectionTitle}>Language</Text><Text selectable style={styles.subtitle}>{detailBook.languages.join(', ')}</Text>
           </View>}

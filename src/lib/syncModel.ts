@@ -22,7 +22,7 @@ export function syncPayload(kind: SyncKind, value: unknown): Payload {
   if (kind === 'book') {
     if (!validLibraryBook(value)) throw Error('An account book could not be read.');
     const result: Payload = {};
-    for (const key of ['id','title','author','coverStyle','coverTint','progressPercent','currentPage','readingPosition','totalPages','minutesLeft','currentChapter','lastOpened','isFinished','isWantToRead','totalLoc','currentLoc','coverAlt','genres','annotation','documentLanguage','documentIdentifier','documentFingerprint','fileFormat','fileSizeBytes'] as const) {
+    for (const key of ['id','title','author','coverStyle','coverTint','progressPercent','currentPage','readingPosition','totalPages','minutesLeft','currentChapter','lastOpened','isFinished','contentVersion','readingCopyOf','addedAt','completedAt','isWantToRead','totalLoc','currentLoc','coverAlt','genres','annotation','documentLanguage','documentIdentifier','documentFingerprint','fileFormat','fileSizeBytes'] as const) {
       if (value[key] !== undefined) result[key] = value[key];
     }
     result.coverUrl = typeof value.coverUrl === 'string' && /^https?:\/\//i.test(value.coverUrl) ? value.coverUrl : '';
@@ -38,6 +38,7 @@ export function syncPayload(kind: SyncKind, value: unknown): Payload {
   if (kind === 'lexicon') {
     if (!validLexiconEntry(value)) throw Error('An account vocabulary card could not be read.');
     return JSON.parse(JSON.stringify({ id: value.id, bookId: value.bookId, word: value.word, definition: value.definition, masteryLevel: value.masteryLevel,
+      reviewedAt: value.reviewedAt, nextReviewAt: value.nextReviewAt, reviewIntervalDays: value.reviewIntervalDays, reviewCount: value.reviewCount,
       phonetic: value.phonetic ?? '', partOfSpeech: value.partOfSpeech ?? '', contextPassage: value.contextPassage ?? '', chapter: value.chapter ?? '', page: value.page, anchor: value.anchor }));
   }
   if (kind === 'bookmark') { const [item] = readBookmarks(JSON.stringify([value])); return item as unknown as Payload; }
