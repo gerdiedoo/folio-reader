@@ -267,6 +267,7 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
   }
   const newBook: Book = {
     id: bookId,
+    contentVersion: 2,
     title,
     author,
     coverUrl,

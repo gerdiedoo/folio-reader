@@ -18,3 +18,9 @@ test('failed/missing text reads can retry and imported text enters the same boun
  ok = true; await cache.load('a'); cache.put('b', [{ pageNumber: 2 }]); cache.put('c', [{ pageNumber: 3 }]);
  assert.deepEqual(Object.keys(cache.snapshot()), ['b','c']); cache.remove('b'); assert.deepEqual(Object.keys(cache.snapshot()), ['c']);
 });
+
+test('queued imports cannot evict the active reading book or exceed the cache bound',async()=>{
+ const cache=createBookPageCache(async()=>[{pageNumber:1}]);const active=[{pageNumber:5}];cache.pin('reading');cache.put('reading',active);
+ for(let i=0;i<8;i++){cache.put('download-'+i,[{pageNumber:1}]);assert.equal(cache.snapshot().reading,active);assert.equal(Object.keys(cache.snapshot()).length,2);}
+ cache.pin('download-7');cache.put('next',[{pageNumber:1}]);assert.equal(cache.snapshot().reading,undefined);assert.ok(cache.snapshot()['download-7']);
+});

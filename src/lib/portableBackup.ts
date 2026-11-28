@@ -46,6 +46,11 @@ export function portableBook(value: unknown): Book {
   for (const key of ['annotation', 'documentLanguage', 'documentIdentifier', 'documentFingerprint', 'fileFormat'] as const) {
     if (b[key] !== undefined) { if (typeof b[key] !== 'string') return fail(); result[key] = b[key]; }
   }
+  if (b.readingCopyOf !== undefined) { if (typeof b.readingCopyOf !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(b.readingCopyOf)) return fail(); result.readingCopyOf = b.readingCopyOf; }
+  if (b.contentVersion !== undefined) { if (!Number.isSafeInteger(b.contentVersion) || b.contentVersion < 1) return fail(); result.contentVersion = b.contentVersion; }
+  for (const key of ['addedAt', 'completedAt'] as const) {
+    if (value[key] !== undefined) { if (typeof value[key] !== 'string' || !Number.isFinite(Date.parse(value[key]))) return fail(); result[key] = value[key]; }
+  }
   for (const key of ['isFinished', 'isWantToRead'] as const) {
     if (b[key] !== undefined) { if (typeof b[key] !== 'boolean') return fail(); result[key] = b[key]; }
   }

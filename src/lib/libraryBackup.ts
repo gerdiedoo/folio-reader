@@ -19,6 +19,7 @@ export function readLibraryBackupEntry(value: unknown): LibraryBackupEntry {
   if (typeof entry.currentChapter === 'string' && entry.currentChapter.length <= 10000) result.currentChapter = entry.currentChapter;
   if (typeof entry.currentLoc === 'number' && Number.isFinite(entry.currentLoc) && entry.currentLoc >= 0) result.currentLoc = entry.currentLoc;
   if (typeof entry.isFinished === 'boolean') result.isFinished = entry.isFinished;
+  for (const key of ['addedAt','completedAt'] as const) { if (entry[key] !== undefined) { if (typeof entry[key] !== 'string' || !Number.isFinite(Date.parse(entry[key]))) throw unreadable(); result[key] = entry[key]; } }
   if (entry.documentFingerprint !== undefined) {
     if (!fingerprint(entry.documentFingerprint)) throw unreadable();
     result.documentFingerprint = entry.documentFingerprint;
@@ -39,7 +40,7 @@ export function libraryBackupEntry(book: Book, gutenbergId?: number): LibraryBac
   const anchor = book.readingPosition?.anchor;
   return readLibraryBackupEntry({ title: book.title, author: book.author, gutenbergId,
     currentPage: book.currentPage, progressPercent: book.progressPercent, currentChapter: book.currentChapter,
-    currentLoc: book.currentLoc, isFinished: book.isFinished,
+    currentLoc: book.currentLoc, isFinished: book.isFinished, addedAt: book.addedAt, completedAt: book.completedAt,
     ...(fingerprint(book.documentFingerprint) ? { documentFingerprint: book.documentFingerprint } : {}),
     ...(validSourceAnchor(anchor) && anchor.edition === book.documentFingerprint ? { readingPosition: book.readingPosition } : {}),
   });
@@ -50,7 +51,7 @@ export type BackupProgressResult = { book: Book; restored: true } | { book: Book
 export function restoreLibraryProgress(book: Book, entry: LibraryBackupEntry, pages: readonly BookContentPage[]): BackupProgressResult {
   // Completion belongs to the matching work; it does not supply a reading location.
   if (typeof entry.isFinished === 'boolean' && (backupBookKey(book) === backupBookKey(entry) ||
-    fingerprint(book.documentFingerprint) && entry.documentFingerprint === book.documentFingerprint)) book = { ...book, isFinished: entry.isFinished };
+    fingerprint(book.documentFingerprint) && entry.documentFingerprint === book.documentFingerprint)) book = { ...book, isFinished: entry.isFinished, ...(entry.completedAt ? { completedAt: entry.completedAt } : {}) };
   const saved = entry.readingPosition, anchor = saved?.anchor;
   if (!validSourceAnchor(anchor)) return { book, restored: false, reason: 'missing-anchor' };
   if (!fingerprint(book.documentFingerprint) || entry.documentFingerprint !== book.documentFingerprint || anchor.edition !== book.documentFingerprint) return { book, restored: false, reason: 'different-edition' };
@@ -77,6 +78,9 @@ export function backupBookKey(book: Pick<Book, 'title' | 'author'>): string {
   return JSON.stringify([normalize(book.title), normalize(book.author)]);
 }
 export function matchingLibraryBackupEntry(book: Book, entries: readonly LibraryBackupEntry[]): LibraryBackupEntry | undefined {
-  return (fingerprint(book.documentFingerprint) ? entries.find(entry => entry.documentFingerprint === book.documentFingerprint) : undefined)
-    ?? entries.find(entry => backupBookKey(entry) === backupBookKey(book));
+  const editions = fingerprint(book.documentFingerprint) ? entries.filter(entry => entry.documentFingerprint === book.documentFingerprint) : [];
+  const exact = (editions.length ? editions : entries).filter(entry => backupBookKey(entry) === backupBookKey(book));
+  // Updated reading copies can share EPUB bytes with different saved locations.
+  // Never select an arbitrary copy's position when the match is ambiguous.
+  return exact.length === 1 ? exact[0] : exact.length > 1 ? undefined : editions.length === 1 ? editions[0] : undefined;
 }

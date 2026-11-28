@@ -1,3 +1,6 @@
+import { useBookDownloads } from '../lib/useBookDownloads';
+import { DownloadQueue } from './DownloadQueue';
+import { isBookFinished } from '../lib/bookStatus';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
@@ -36,6 +39,7 @@ import { ProgressBar } from './ui/ProgressBar';
 import { renderShelfChip, renderShelfSort, renderShelfViewOptions, shelfStyles } from './ui/ShelfControls';
 
 interface LibraryViewProps {
+  visible?: boolean;
   searchRequest?: number;
   onSearchRequestHandled?: () => void;
   storage: LocalStore;
@@ -52,6 +56,8 @@ interface LibraryViewProps {
   onOpenBook: (bookId: string) => void;
   onSelectBook: (bookId: string | null) => void;
   onAddEpubBook: (book: Book, pages: BookContentPage[]) => Promise<void>;
+  onPrepareReadingCopy?: (book: Book) => Promise<void>;
+  onSetBookFinished?: (id: string, finished: boolean) => Promise<boolean>;
   onRestoreImportedProgress: (book: Book, pages: BookContentPage[]) => Promise<Book>;
   onReimportRecoveryBook: (
     recovery: LibraryRecoveryBook,
@@ -96,6 +102,7 @@ function formatLastRead(value: string): string {
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
+  visible: isVisible = true,
   searchRequest = 0,
   onSearchRequestHandled,
   storage,
@@ -110,7 +117,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   globalCoverStyle,
   onOpenBook,
   onSelectBook,
-  onAddEpubBook,
+  onAddEpubBook, onSetBookFinished, onPrepareReadingCopy,
   onRestoreImportedProgress,
   onReimportRecoveryBook,
   onUpdateBookCover,
@@ -126,11 +133,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [viewPreferences, setViewPreferences] = useState(() => libraryViewPreferences(null));
   const [preferencesReady, setPreferencesReady] = useState(false);
   const preferencesTouched = useRef(false);
-  const [recentImportId, setRecentImportId] = useState<string | null>(null);
   const { query, filter, sort, viewMode, gridColumns } = viewPreferences;
   const changeView = (change: Partial<LibraryViewPreferences>) => {
     preferencesTouched.current = true; setPreferencesReady(true);
-    if ('query' in change || 'filter' in change || 'sort' in change) setRecentImportId(null);
     setViewPreferences(previous => ({ ...previous, ...change }));
   };
   const setQuery = (query: string) => changeView({ query });
@@ -151,8 +156,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const searchInput = useRef<TextInput>(null);
   const searching = searchOpen || Boolean(query);
   const openSearch = () => { setSearchOpen(true); setFilter('all'); };
-  useEffect(() => { if (searchRequest) { openSearch(); onSearchRequestHandled?.(); } }, [searchRequest]);
-  useEffect(() => { if (searchOpen) searchInput.current?.focus(); }, [searchOpen, searchRequest]);
+  useEffect(() => { if (isVisible && searchRequest) { openSearch(); onSearchRequestHandled?.(); } }, [searchRequest, isVisible]);
+  useEffect(() => { if (isVisible && searchOpen) searchInput.current?.focus(); else if (!isVisible) searchInput.current?.blur(); }, [searchOpen, searchRequest, isVisible]);
   const [browseViewMode, setBrowseViewMode] = useState<LibraryViewMode>('grid');
   const [importing, setImporting] = useState(false);
   const [reimportingId, setReimportingId] = useState<string | null>(null);
@@ -163,7 +168,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [removingSelection, setRemovingSelection] = useState<Book[] | null>(null);
   const selecting = selection !== null;
   const selectedIds = new Set(selection ?? []);
-  const selectedBooks = books.filter(book => selectedIds.has(book.id));
+  const selectedBooks = selecting ? books.filter(book => selectedIds.has(book.id)) : [];
   const toggleSelection = (id: string) => setSelection(current => current?.includes(id) ? current.filter(value => value !== id) : [...(current ?? []), id]);
   const selectBook = (id: string) => {
     if (libraryStatus !== 'ready') return;
@@ -200,35 +205,34 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     if (result.removed && libraryMounted.current) { setRemovingSelection(null); setSelection(null); }
     return result;
   }} /> : null;
-  const selectedBook = books.find((book) => book.id === selectedBookId) ?? null;
+  const selectedBook = isVisible ? books.find((book) => book.id === selectedBookId) ?? null : null;
 
   useEffect(() => {
-    if (!selecting) return;
+    if (!isVisible || !selecting) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       setSelection(null);
       return true;
     });
     return () => subscription.remove();
-  }, [selecting]);
+  }, [selecting, isVisible]);
 
   useEffect(() => {
-    if (!selectedBook) return;
+    if (!isVisible || !selectedBook) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       onSelectBook(null);
       return true;
     });
     return () => subscription.remove();
-  }, [selectedBook, onSelectBook]);
+  }, [selectedBook, onSelectBook, isVisible]);
 
   const { columns, cardWidth } = bookShelfLayout(width, fontScale, gridColumns);
   const available = useMemo(() => new Set(availableBookIds), [availableBookIds]);
-  const featured = libraryStatus === 'ready' ? continueReadingBook(books, available) : undefined;
+  const featured = isVisible && libraryStatus === 'ready' ? continueReadingBook(books, available) : undefined;
   const results = useMemo(() => {
+    if (!isVisible) return { books: [], recovery: [] };
     const result = browseLibrary(books, recoveryBooks, query, filter, sort, available);
-    // Reveal a just-saved book without giving an unread import a fake last-read date.
-    if (sort === 'recent' && recentImportId) result.books.sort((a, b) => Number(b.id === recentImportId) - Number(a.id === recentImportId));
     return result;
-  }, [books, recoveryBooks, query, filter, sort, available, recentImportId]);
+  }, [books, recoveryBooks, query, filter, sort, available, isVisible]);
   const visible = results.books;
   const visibleRecoveryBooks = results.recovery;
   const allShownSelected = visible.length > 0 && visible.every(book => selectedIds.has(book.id));
@@ -238,13 +242,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const textStatus = (id: string) => libraryStatus === 'loading' ? 'Checking saved text.' : libraryStatus === 'error' ? 'Saved text could not be checked.' : available.has(id) ? 'Text saved on this device.' : 'EPUB needed on this device.';
   const canImport = libraryStatus === 'ready' && !importing && !reimportingId;
   const addToLibrary = async (book: Book, pages: BookContentPage[]) => {
+    book = { ...book, addedAt: book.addedAt || new Date().toISOString() };
     await onAddEpubBook(book, pages);
     if (!libraryMounted.current) return;
     changeView({ query: '', filter: 'all', sort: 'recent' });
-    setRecentImportId(book.id);
     setSearchOpen(false);
     setSelection(null);
   };
+  const downloads = useBookDownloads(storage, books, addToLibrary, libraryStatus === 'ready');
   const readingTime = readingGoal.minutesReadToday;
   const readingTimeLabel =
     readingTime >= 60
@@ -302,6 +307,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
+  // The download controller remains alive while the expensive shelf is hidden.
+  if (!isVisible) return null;
+
   if (selectedBook) {
     const status = libraryBookStatus(selectedBook);
     const canRead = libraryStatus === 'ready' && available.has(selectedBook.id);
@@ -319,7 +327,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             style={selectedBook.coverStyle || globalCoverStyle}
             containerStyle={styles.detailsPageCover}
             badge={
-              selectedBook.isFinished
+              isBookFinished(selectedBook)
                 ? { kind: 'read' }
                 : hasReadingHistory(selectedBook)
                 ? { kind: 'percent', value: displayedBookProgress(selectedBook) }
@@ -329,7 +337,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <Text accessibilityRole="header" style={styles.detailsTitle}>{selectedBook.title}</Text>
           <Text style={styles.detailsAuthor}>{selectedBook.author}</Text>
           <View style={styles.detailsStatus}>
-            <View style={[styles.detailsStatusDot, { backgroundColor: selectedBook.isFinished ? colors.tertiary : colors.primary }]} />
+            <View style={[styles.detailsStatusDot, { backgroundColor: isBookFinished(selectedBook) ? colors.tertiary : colors.primary }]} />
             <Text style={styles.detailsStatusText}>{status}</Text>
           </View>
         </View>
@@ -349,7 +357,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <Icon name="menu_book" size={19} color={colors.white} />
           <Text style={styles.detailsReadButtonText}>
             {openingBookId === selectedBook.id ? 'Opening…' : !canRead ? (libraryStatus === 'loading' ? 'Checking saved text…' : 'Text unavailable on this device')
-              : selectedBook.isFinished ? 'Open book'
+              : isBookFinished(selectedBook) ? 'Open book'
               : hasReadingHistory(selectedBook)
               ? 'Continue reading'
               : 'Start reading'}
@@ -364,6 +372,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <View style={styles.detailsSectionHeader}>
             <Text style={styles.detailsSectionTitle}>Reading progress</Text>
             <Text style={styles.detailsProgressPercent}>{`${displayedBookProgress(selectedBook)}%`}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+            {onPrepareReadingCopy && selectedBook.contentVersion !== 2 && <Pressable accessibilityRole="button" accessibilityLabel="Prepare updated reading copy" disabled={!selectedBook.fileLocation} accessibilityState={{ disabled: !selectedBook.fileLocation }} onPress={() => void onPrepareReadingCopy(selectedBook)} style={styles.smallAction}><Text style={{ ...type.labelSm, color: colors.primary }}>Prepare updated reading copy</Text></Pressable>}
+            {onSetBookFinished && <Pressable accessibilityRole="button" accessibilityLabel={isBookFinished(selectedBook) ? 'Mark book as reading' : 'Mark book as finished'} style={styles.smallAction} onPress={() => void onSetBookFinished(selectedBook.id, !isBookFinished(selectedBook))}><Text style={{ ...type.labelSm, color: colors.primary }}>{isBookFinished(selectedBook) ? 'Mark as reading' : 'Mark as finished'}</Text></Pressable>}
           </View>
           <ProgressBar percent={displayedBookProgress(selectedBook)} height={8} />
           <Text style={styles.detailsProgressCaption}>
@@ -488,7 +500,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   badge={
                     viewMode === 'grid'
                       ? { kind: 'percent', value: displayedBookProgress(b) }
-                      : b.isFinished
+                      : isBookFinished(b)
                       ? { kind: 'read' }
                       : hasReadingHistory(b)
                       ? { kind: 'percent', value: displayedBookProgress(b) }
@@ -598,6 +610,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   for (let index = 0; index < entries.length; index += rowSize) rows.push(entries.slice(index, index + rowSize));
   return <>
     <View style={{ flex: 1 }}>
+    {downloads && !browseOpen && <DownloadQueue downloads={downloads} />}
     {selecting && <View style={styles.selectionDock}>
       <View style={styles.selectionBar}>
         <Pressable onPress={() => setSelection(null)} accessibilityRole="button" accessibilityLabel="Exit book selection" style={styles.smallAction}><Icon name="close" size={22} color={colors.onSurface} /></Pressable>
@@ -654,7 +667,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <View style={styles.statTotal}><Icon name="local_fire_department" size={15} color={colors.primary} /><Text style={styles.statValue}>{readingGoal.streakDays}</Text></View>
             <Text style={styles.statLabel}>Streak</Text>
           </View>
-          <View accessible accessibilityLabel={`${readingGoal.booksFinishedYear} books finished this year`} style={styles.readingStat}>
+          <View accessible accessibilityLabel={`${readingGoal.booksFinishedYear} ${readingGoal.booksFinishedYear === 1 ? 'book' : 'books'} finished this year`} style={styles.readingStat}>
             <View style={styles.statTotal}><Icon name="book" size={15} color={colors.primary} /><Text style={styles.statValue}>{readingGoal.booksFinishedYear}</Text></View>
             <Text style={styles.statLabel}>Finished</Text>
           </View>
@@ -770,6 +783,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           gridColumns={gridColumns}
           onGridColumnsChange={gridColumns => changeView({ gridColumns })}
           onAddEpubBook={addToLibrary}
+          downloads={downloads}
           onOpenBook={onOpenBook}
           showToast={showToast}
           onClose={() => setBrowseOpen(false)}

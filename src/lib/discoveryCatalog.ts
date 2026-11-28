@@ -84,17 +84,20 @@ export function createDiscoveryCatalog(deps: Dependencies) {
       }
       throw new CatalogError('invalid');
     },
-    async checkSource(book: CatalogBook, source: SourceAvailability['source'], signal?: AbortSignal, access: CatalogAccess = {}): Promise<SourceAvailability> {
+    async checkSource(book: CatalogBook, source: SourceAvailability['source'], signal?: AbortSignal, access: CatalogAccess = {}, options: { pages?: number } = {}): Promise<SourceAvailability> {
       if (signal?.aborted) throw catalogCancelled();
       if (source === 'google' && !access.googleBooksKey) return { source, state: 'key-required', editions: [] };
       let candidates = (book.epubEditions ?? []).filter(edition => edition.source === source);
       if (source === 'archive' && book.archiveIds?.length) candidates = [...candidates, ...book.archiveIds.map(id => ({ ...book, id: `archive-${id}`, source: 'archive' as const, catalogKind: undefined, epubEditions: undefined, detailUrl: `https://archive.org/metadata/${encodeURIComponent(id)}` }))];
       try {
         if (!candidates.length) {
-          const found = await deps.search({ source, query: book.title.slice(0, 160), page: 1, googleBooksKey: access.googleBooksKey }, signal);
-          if (signal?.aborted) throw catalogCancelled();
-          candidates = found.books.filter(edition => matchingDiscoveryWork(book, edition));
-          if (!candidates.length && found.notice && found.noticeKind !== 'info') return { source, state: 'error', editions: [], message: found.notice };
+          for (let page = 1; page <= Math.max(1, Math.min(3, options.pages ?? 1)); page++) {
+            const found = await deps.search({ source, query: book.title.slice(0, 160), page, googleBooksKey: access.googleBooksKey }, signal);
+            if (signal?.aborted) throw catalogCancelled();
+            candidates.push(...found.books.filter(edition => matchingDiscoveryWork(book, edition)));
+            if (!candidates.length && found.notice && found.noticeKind !== 'info') return { source, state: 'error', editions: [], message: found.notice };
+            if (!found.hasMore || candidates.length >= 3) break;
+          }
         }
         const unique = [...new Map(candidates.map(edition => [edition.id, edition])).values()].slice(0, 3);
         const editions: CatalogBook[] = [];

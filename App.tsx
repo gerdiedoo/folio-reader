@@ -1,3 +1,7 @@
+import { File as NativeFile } from 'expo-file-system';
+import { readingUpgrade, type ReadingUpgrade } from './src/lib/readingUpgrade';
+import { ReadingUpgradeSheet } from './src/components/ReadingUpgradeSheet';
+import { finishBook, finishedThisYear } from './src/lib/bookStatus';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   EBGaramond_400Regular,
@@ -628,10 +632,12 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       if (!spaceActive.current || generation !== navigationGeneration.current || !booksRef.current.some(book => book.id === bookId)) return null;
       const fingerprint = booksRef.current.find(book => book.id === bookId)?.documentFingerprint;
       if (fingerprint && loaded.some(page => page.source && page.source.edition !== fingerprint)) throw Error('This reading text belongs to a different edition. Its files have been kept; recover the matching EPUB from Library.');
+      pageCache.pin(bookId); pageCache.put(bookId, loaded);
       setCustomPagesMap(pageCache.snapshot());
       return loaded;
     } catch (error) {
       if (spaceActive.current && generation === navigationGeneration.current) {
+        pageCache.pin(currentBookId || undefined);
         const message = error instanceof Error ? error.message : 'This book could not be opened. Try again.';
         setReadingLoadError(message); showToast(message);
       }
@@ -673,6 +679,27 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     },
     [saveReadingProgress]
   );
+
+  const finishingBooks = useRef(new Set<string>());
+  const handleSetBookFinished = async (bookId: string, finished: boolean): Promise<boolean> => {
+    if (!spaceActive.current || libraryLoadState.current !== 'ready' || finishingBooks.current.has(bookId)) return false;
+    const book = booksRef.current.find(item => item.id === bookId);
+    if (!book) return false;
+    finishingBooks.current.add(bookId);
+    try {
+      const changed = finishBook(book, finished);
+      const snapshot = await libraryStore.patch(bookId, { isFinished: changed.isFinished, completedAt: changed.completedAt,
+        progressPercent: changed.progressPercent, minutesLeft: changed.minutesLeft });
+      if (!spaceActive.current) return false;
+      booksRef.current = snapshot.books; setBooks(snapshot.books);
+      const goal = { ...readingGoalRef.current, booksFinishedYear: finishedThisYear(snapshot.books) };
+      readingGoalRef.current = goal; setReadingGoal(goal);
+      void upsertBookToSupabase(changed);
+      showToast(finished ? 'Book finished. Saved in Finished.' : 'Book moved back to Reading.');
+      return true;
+    } catch { if (spaceActive.current) showToast('Could not save the book status. Please try again.'); return false; }
+    finally { finishingBooks.current.delete(bookId); }
+  };
 
   const handleJumpToReader = async (bookId: string, pageNumber: number, anchor?: SourceAnchor) => {
     const loaded = await prepareBook(bookId);
@@ -735,12 +762,45 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     lexiconArchive.mastery(id, newLevel);
 
   const handleAddEpubBook = async (newBook: Book, newPages: BookContentPage[]) => {
+    newBook = { ...newBook, addedAt: newBook.addedAt || new Date().toISOString() };
     await importCommitterRef.current!(newBook, newPages);
     pageCache.put(newBook.id, newPages);
     setCustomPagesMap(pageCache.snapshot());
     setAvailableBookIds(previous => [...new Set([...previous, newBook.id])]);
     void upsertBookToSupabase(newBook);
     showToast(`Added "${newBook.title}" to your Library`);
+  };
+
+  const [upgradeDraft, setUpgradeDraft] = useState<ReadingUpgrade | null>(null);
+  const upgradeBusy = useRef(false), upgradeFiles = useRef<Book | null>(null);
+  useEffect(() => () => { if (upgradeFiles.current) storage.removeBookFiles(upgradeFiles.current.id, upgradeFiles.current.coverUrl); }, [storage]);
+  const handlePrepareReadingCopy = async (original: Book) => {
+    if (upgradeBusy.current || upgradeDraft || upgradeFiles.current || !original.fileLocation || libraryLoadState.current !== 'ready') return;
+    if (highlightArchive.status !== 'ready' || lexiconArchive.status !== 'ready' || bookmarkStatus !== 'ready') { showToast('Wait for your saved work to load before preparing a copy.'); return; }
+    upgradeBusy.current = true; showToast('Preparing a separate reading copy…');
+    let parsed: Book | undefined;
+    try {
+      const result = await parseEpubFile(original.fileLocation, `${original.title}.epub`); parsed = result.book;
+      if (!spaceActive.current || !booksRef.current.some(book => book.id === original.id)) { storage.removeBookFiles(parsed.id, parsed.coverUrl); return; }
+      const draft = readingUpgrade(original, parsed, result.pages, highlights, lexicon, bookmarks);
+      upgradeFiles.current = parsed; setUpgradeDraft(draft);
+    } catch (cause) { if (parsed) storage.removeBookFiles(parsed.id, parsed.coverUrl); if (spaceActive.current) showToast(cause instanceof Error ? cause.message : 'Could not prepare this copy.'); }
+    finally { upgradeBusy.current = false; }
+  };
+  const confirmReadingCopy = async () => {
+    if (!upgradeDraft) return;
+    const draft = upgradeDraft;
+    if (!booksRef.current.some(book => book.id === draft.book.id)) {
+      if (!draft.book.fileLocation || !new NativeFile(draft.book.fileLocation).exists) throw Error('This staged copy needs preparation again. Close this preview and prepare another copy from the original.');
+      upgradeFiles.current = null; // The import journal owns files from the first commit attempt onward.
+      await handleAddEpubBook(draft.book, draft.pages);
+    }
+    upgradeFiles.current = null;
+    for (const item of draft.highlights) if (!await highlightArchive.add(item)) throw Error('Some highlights could not be copied. Retry; your original work is kept.');
+    for (const item of draft.vocabulary) if (!await lexiconArchive.add(item)) throw Error('Some vocabulary could not be copied. Retry; your original work is kept.');
+    for (const item of draft.bookmarks) await bookmarkStore.ensure(item);
+    await loadBookmarks(); setUpgradeDraft(null); setBookDetailsId(draft.book.id); setActiveTab('library');
+    showToast('Updated copy saved. Your original and its saved work are kept.');
   };
 
   const handleUpdateBookCover = async (bookId: string, draft: BookCoverDraft): Promise<CoverSaveResult> => {
@@ -831,8 +891,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       />
 
       <View style={[styles.main, activeTab === 'library' && { paddingHorizontal: 0 }, { paddingTop: topPad, paddingBottom: reading ? 0 : 0 }]}>
-        {activeTab === 'library' && (
+        <View style={{ flex: activeTab === 'library' ? 1 : 0, display: activeTab === 'library' ? 'flex' : 'none' }} accessibilityElementsHidden={activeTab !== 'library'} importantForAccessibility={activeTab === 'library' ? 'auto' : 'no-hide-descendants'}>
           <LibraryView
+            visible={activeTab === 'library'}
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
@@ -845,10 +906,12 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             recoveryBooks={recoveryBooks}
             selectedBookId={bookDetailsId}
             onSelectBook={id => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(id); }}
-            readingGoal={readingGoal}
+            readingGoal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
             globalCoverStyle={settings.defaultCoverStyle || 'image'}
             onOpenBook={handleOpenBook}
             onAddEpubBook={handleAddEpubBook}
+            onSetBookFinished={handleSetBookFinished}
+            onPrepareReadingCopy={handlePrepareReadingCopy}
             onRestoreImportedProgress={handleRestoreImportedProgress}
             onReimportRecoveryBook={handleReimportRecoveryBook}
             onUpdateBookCover={handleUpdateBookCover}
@@ -857,7 +920,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             showToast={showToast}
             bottomInset={insets.bottom}
           />
-        )}
+        </View>
 
         {activeTab === 'reading' && !customPagesMap[currentBook?.id ?? ''] && <View style={[styles.center, { flex: 1, padding: 24 }]}>
           {openingBookId ? <ActivityIndicator accessibilityLabel="Opening book text" /> : <>
@@ -871,6 +934,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             currentBook={currentBook}
             customPages={currentBook ? customPagesMap[currentBook.id] : undefined}
             onUpdateReadingPosition={handleUpdateReadingPosition}
+            onSetBookFinished={handleSetBookFinished}
             settings={settings}
             onUpdateSettings={readerSettings.patch}
             settingsStatus={readerSettings.status}
@@ -990,7 +1054,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       }} />}
       {isProfileOpen && (
         <ProfileModal
-          goal={readingGoal}
+          goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
           hasLegacyData={hasLegacyData}
           authError={authError}
           libraryStatus={libraryStatus}
@@ -1005,6 +1069,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
           onExportSafetyCopy={includeOriginals => onPortableJob({ kind: 'export', includeOriginals })}
           onRestoreSafetyCopy={(backup, preferences, recoverMatching) => onPortableJob({ kind: 'restore', backup, preferences, recoverMatching })}
           syncSummary={accountSync.summary}
+          lastVerifiedAt={accountSync.lastVerifiedAt}
+          onSyncNow={user ? accountSync.retry : undefined}
+          syncBusy={accountSync.busy}
           onReviewConflicts={accountSync.status.conflicts.length ? () => { setIsProfileOpen(false); setSyncReviewOpen(true); } : undefined}
           showToast={showToast}
         />
@@ -1024,6 +1091,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         />
       )}
 
+      {upgradeDraft && <ReadingUpgradeSheet draft={upgradeDraft} onConfirm={confirmReadingCopy} onCancel={() => { if (upgradeFiles.current) storage.removeBookFiles(upgradeFiles.current.id, upgradeFiles.current.coverUrl); upgradeFiles.current = null; setUpgradeDraft(null); }} />}
       {flashcardItem && (
         <FlashcardModal
           key={flashcardItem.id}

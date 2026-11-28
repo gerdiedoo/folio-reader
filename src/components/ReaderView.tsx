@@ -1,3 +1,4 @@
+import { isBookFinished } from '../lib/bookStatus';
 import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -57,6 +58,7 @@ export interface JumpTarget {
 interface ReaderViewProps {
   currentBook?: Book;
   customPages?: BookContentPage[];
+  onSetBookFinished?: (id: string, finished: boolean) => Promise<boolean>;
   onUpdateReadingPosition: (bookId: string, page: BookContentPage, totalPages: number, position: ReadingPosition) => void;
   settings: ReadingSettings;
   onUpdateSettings: (change: ReaderSettingsChange) => Promise<boolean>;
@@ -284,6 +286,7 @@ const PageBlock = React.memo<PageBlockProps>(
 // ---------------------------------------------------------------------------
 interface ScrollSession {
   epoch: number;
+  completionRequested?: boolean;
   rows: Map<number, { pageNumber: number; y: number; height: number }>;
   tracking: boolean;
   y: number;
@@ -297,7 +300,7 @@ interface ScrollSession {
 export const ReaderView: React.FC<ReaderViewProps> = ({
   currentBook,
   customPages,
-  onUpdateReadingPosition,
+  onUpdateReadingPosition, onSetBookFinished,
   settings,
   onUpdateSettings,
   settingsStatus = 'ready',
@@ -553,6 +556,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   };
 
+  const settleScroll: NonNullable<FlatListProps<BookContentPage>['onScrollEndDrag']> = event => {
+    const e = event.nativeEvent; recordScroll(e.contentOffset.y); flushPosition();
+    const last = scrollSession.current.rows.get(pages[pages.length - 1]?.pageNumber);
+    if (scrollSession.current.tracking && !scrollSession.current.completionRequested && last && last.height > 0 && e.layoutMeasurement?.height > 0 && e.contentSize?.height > 0 &&
+      e.contentOffset.y + e.layoutMeasurement.height >= Math.max(e.contentSize.height, last.y + last.height) - 2 && currentBook && !isBookFinished(currentBook)) { scrollSession.current.completionRequested = true; void onSetBookFinished?.(currentBook.id, true); }
+  };
   recordScrollRef.current = recordScroll;
 
   const textStyle = useMemo(
@@ -893,11 +902,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const isBookmarked = bookBookmarks.some(item => findBookmarkPage(item, pages) === pageIndex);
 
+  const canFinishFromPager = !!onSetBookFinished && currentBook && !isBookFinished(currentBook) && paginatedIndex >= paginatedPages.length - 1;
   const paginatedPercent = Math.round(((pageIndex + 1) / pages.length) * 100);
   const percent = Math.max(
     0,
     Math.min(
-      100,
+      currentBook && isBookFinished(currentBook) ? 100 : 99,
       flowMode === 'paginated'
         ? Math.round(((paginatedIndex + 1) / Math.max(1, paginatedPages.length)) * 100)
         : paginatedPercent
@@ -1139,6 +1149,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               const index = pages.indexOf(source);
               if (index >= 0) updatePageIndex(index, { pageNumber: source.pageNumber, wordOffset });
             }}
+            onFinishedChapter={() => { if (currentChapterIdx === chapters.length - 1 && !isBookFinished(currentBook)) { flushPosition(); void onSetBookFinished?.(currentBook.id, true); } }}
             playbackBlocked={playbackBlocked || chaptersOpen || bookmarksOpen || findOpen || Boolean(sheet) || typesetOpen || menuOpen}
             settings={settings}
             onExit={() => onUpdateSettings({ readingFlowMode: 'paginated' })}
@@ -1167,6 +1178,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               restoreScrollRef.current();
             }}
             onScrollBeginDrag={event => {
+              scrollSession.current.completionRequested = false;
               if (scrollSession.current.epoch !== scrollEpoch) return;
               scrollSession.current.restore = undefined;
               scrollSession.current.tracking = true;
@@ -1180,8 +1192,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             }}
             onScroll={event => recordScroll(event.nativeEvent.contentOffset.y)}
             scrollEventThrottle={32}
-            onScrollEndDrag={event => { recordScroll(event.nativeEvent.contentOffset.y); flushPosition(); }}
-            onMomentumScrollEnd={event => { recordScroll(event.nativeEvent.contentOffset.y); flushPosition(); }}
+            onScrollEndDrag={settleScroll}
+            onMomentumScrollEnd={settleScroll}
             ListHeaderComponent={listBase > 0 ? (
               <Pressable onPress={() => goToSource(listBase - 1)} accessibilityRole="button" accessibilityLabel="Read previous passage" style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', marginBottom: 12 }}>
                 <Text style={{ color: accent }}>Previous passage</Text>
@@ -1247,17 +1259,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   {paginatedIndex + 1} / {paginatedPages.length}
                 </Text>
                 <Pressable
-                  onPress={() => turnPaginatedPage(paginatedIndex + 1)}
+                  onPress={() => { if (canFinishFromPager && currentBook) { flushPosition(); void onSetBookFinished?.(currentBook.id, true); } else turnPaginatedPage(paginatedIndex + 1); }}
                   accessibilityRole="button"
-                  accessibilityLabel="Next page"
-                  accessibilityState={{ disabled: paginatedIndex >= paginatedPages.length - 1 }}
-                  disabled={paginatedIndex >= paginatedPages.length - 1}
+                  accessibilityLabel={canFinishFromPager ? 'Finish this book' : 'Next page'}
+                  accessibilityState={{ disabled: paginatedIndex >= paginatedPages.length - 1 && !canFinishFromPager }}
+                  disabled={paginatedIndex >= paginatedPages.length - 1 && !canFinishFromPager}
                   style={[
                     styles.pagerBtn,
-                    paginatedIndex >= paginatedPages.length - 1 && { opacity: 0.35 },
+                    paginatedIndex >= paginatedPages.length - 1 && !canFinishFromPager && { opacity: 0.35 },
                   ]}
                 >
-                  <Text style={styles.pagerText}>Next</Text>
+                  <Text style={styles.pagerText}>{canFinishFromPager ? 'Finish' : 'Next'}</Text>
                   <Icon name="chevron_right" size={22} color={colors.onSurface} />
                 </Pressable>
               </View>
@@ -1314,6 +1326,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             </Pressable>
           </View>
         )}
+        {currentBook && onSetBookFinished && (flowMode !== 'paginated' || isImmersiveMode || isBookFinished(currentBook)) && (pageIndex >= pages.length - 1 || isBookFinished(currentBook)) && <Pressable
+          accessibilityRole="button" accessibilityLabel={isBookFinished(currentBook) ? 'Mark book as reading' : 'Finish this book'}
+          onPress={() => { scrollSession.current.completionRequested = true; flushPosition(); void onSetBookFinished(currentBook.id, !isBookFinished(currentBook)); }}
+          style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center', backgroundColor: paper.bg }}>
+          <Text style={{ color: accent }}>{isBookFinished(currentBook) ? 'Mark as reading' : 'Finish book'}</Text>
+        </Pressable>}
         <View style={styles.footerRow}>
           <Text style={styles.footerText}>
             Loc {fmt(page.locNumber)} of {fmt(page.totalLoc)} · {percent}%

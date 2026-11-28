@@ -24,6 +24,7 @@ export function createSyncAccountRepository(client: SupabaseClient, owner: strin
     const operation = (async () => {
       if (!store.replication.enabled || !await owns()) return false;
       const changes = await store.replication.pending();
+      lastError = null;
       let failed = false;
       const receipts: Parameters<typeof store.replication.acknowledgeMany>[0] = [];
       for (const change of changes.slice(0, 30)) {
@@ -74,7 +75,10 @@ export function createSyncAccountRepository(client: SupabaseClient, owner: strin
   const cycle = async () => {
     if (!await owns()) throw Error('Sign in again to confirm account synchronization. Device changes are kept.');
     await flush();
+    const uploadIssue = lastError;
     for (const kind of Object.keys(SYNC_KEYS) as SyncKind[]) { if (stopped) return; await pull(kind); }
+    if (!await owns()) throw Error('Sign in again to confirm account synchronization. Device changes are kept.');
+    if (uploadIssue) lastError = uploadIssue;
   };
   const fetchSettings = async () => (await pull('settings'))?.[0] ?? null;
   return { ...legacy,

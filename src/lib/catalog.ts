@@ -55,6 +55,8 @@ export interface LibraryBackupEntry {
   currentChapter?: string;
   currentLoc?: number;
   isFinished?: boolean;
+  addedAt?: string;
+  completedAt?: string;
 }
 
 export interface LibraryRestoreProgress {

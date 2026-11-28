@@ -60,6 +60,10 @@ export interface Book {
   currentChapter: string;
   lastOpened: string;
   isFinished?: boolean;
+  contentVersion?: number;
+  readingCopyOf?: string;
+  addedAt?: string;
+  completedAt?: string;
   isDownloaded?: boolean;
   isWantToRead?: boolean;
   totalLoc?: number;
@@ -100,6 +104,10 @@ export interface LexiconEntry {
   contextPassage: string;
   chapter: string;
   masteryLevel: number; // 1 to 5
+  reviewedAt?: string;
+  nextReviewAt?: string;
+  reviewIntervalDays?: number;
+  reviewCount?: number;
   page?: number;
   anchor?: SourceAnchor;
 }

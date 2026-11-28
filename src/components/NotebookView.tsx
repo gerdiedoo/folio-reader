@@ -1,3 +1,4 @@
+import { isReviewDue } from '../lib/vocabularyReview';
 import * as Clipboard from 'expo-clipboard';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -108,6 +109,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
     () => browseNotebook(books, highlights, lexicon, { bookId: selectedBookId, filter: activeFilter, query: searchQuery }),
     [books, highlights, lexicon, selectedBookId, activeFilter, searchQuery],
   );
+  const dueCards = bookLexicon.filter(card => isReviewDue(card)).sort((a,b) => (Date.parse(a.nextReviewAt ?? '') || 0) - (Date.parse(b.nextReviewAt ?? '') || 0));
   const showHighlights = activeFilter !== 'lexicon';
   const showVocabulary = activeFilter === 'all' || activeFilter === 'lexicon';
   const relevantError = (showHighlights && highlightStatus === 'error') || (showVocabulary && vocabularyStatus === 'error');
@@ -273,6 +275,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
         </Pressable>
       </View> : null}
 
+      {showVocabulary && <Pressable accessibilityRole="button" accessibilityLabel={`Review ${dueCards.length} due vocabulary ${dueCards.length === 1 ? 'card' : 'cards'}`} accessibilityState={{ disabled: vocabularyUnavailable || !dueCards.length }} disabled={vocabularyUnavailable || !dueCards.length} onPress={() => { if (dueCards[0]) onOpenFlashcard(dueCards[0]); }} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ ...type.labelMd, color: colors.primary }}>{dueCards.length ? `Review due · ${dueCards.length}` : 'Vocabulary review is up to date'}</Text></Pressable>}
       {/* Search */}
       <View style={styles.searchBox}>
         <Icon name="search" size={20} color={colors.muted} />
@@ -498,8 +501,8 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
 
           <View style={styles.cardFoot}>
             <Text style={styles.date}>
-              Mastery Level: {lex.masteryLevel} / 5
-              {lex.masteryLevel < 3 ? <Text style={{ color: colors.primary }}>  (Review soon)</Text> : null}
+              Mastery Level: {lex.masteryLevel} / 5 · {isReviewDue(lex) ? 'Due now' : `Review ${new Date(lex.nextReviewAt!).toLocaleDateString()}`}
+
             </Text>
             <Pressable onPress={() => onOpenFlashcard(lex)} disabled={vocabularyUnavailable} accessibilityRole="button" accessibilityLabel={`Review vocabulary card for ${lex.word}`} accessibilityState={{ disabled: vocabularyUnavailable }} style={styles.flashBtn}>
               <Icon name="style" size={15} color={colors.primary} />

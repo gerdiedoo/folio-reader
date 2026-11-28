@@ -7,6 +7,7 @@ type Store = ReturnType<typeof createReplicatedStore>;
 type Status = Awaited<ReturnType<Store['replication']['status']>>;
 export function useAccountSync(store: Store, cloud: Cloud, enabled: boolean) {
   const [status, setStatus] = useState<Status>({ pending: 0, conflicts: [] });
+  const [lastVerifiedAt, setLastVerifiedAt] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -22,7 +23,7 @@ export function useAccountSync(store: Store, cloud: Cloud, enabled: boolean) {
       if (!active || !foreground || running) return;
       if (timer) clearTimeout(timer);
       running = true; setBusy(true);
-      try { await cloud.sync.cycle(); if (active) setError(cloud.sync.error()); }
+      try { await cloud.sync.cycle(); if (active) { const issue = cloud.sync.error(); setError(issue); if (!issue) setLastVerifiedAt(Date.now()); } }
       catch { if (active) setError('Account synchronization is unavailable. Device changes are kept and will retry.'); }
       finally {
         let pending = true;
@@ -42,5 +43,5 @@ export function useAccountSync(store: Store, cloud: Cloud, enabled: boolean) {
   }, [store,cloud,enabled,attempt]);
   const summary = !enabled ? 'Sign in from Account to sync saved work. Device copies stay here.' : error || (!checked ? 'Checking account changes…' : status.conflicts.length ? `${status.conflicts.length} conflicting ${status.conflicts.length === 1 ? 'record needs' : 'records need'} review. Both versions are kept.`
     : status.pending ? `${status.pending} saved ${status.pending === 1 ? 'change is' : 'changes are'} waiting to upload.` : busy ? 'Checking account changes…' : 'Saved work is up to date with this account. Original EPUB files stay on this device.');
-  return { status, summary, busy, retry: useCallback(() => setAttempt(value => value + 1), []) };
+  return { status, summary, busy, lastVerifiedAt, retry: useCallback(() => setAttempt(value => value + 1), []) };
 }

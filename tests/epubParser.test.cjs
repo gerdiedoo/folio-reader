@@ -240,3 +240,36 @@ test('EPUB ZIP import preserves inline-styled poetry and excludes hidden source 
  assert.equal(result.pages[0].rich[0].text, 'First line\nSecond line\n\nFinal stanza');
  assert.equal(result.pages[0].rich[0].kind, 'paragraph');
 });
+
+test('compatibility corpus preserves multilingual dialogue, poetry, code and simple scholarly structure', async () => {
+  for (const sample of [
+    { body:'<p>“Yes.”</p><p>“No.”</p>', expected:['“Yes.”','“No.”'] },
+    { body:'<h1>詩</h1><p>春眠不覺曉<br/>處處聞啼鳥</p>', expected:['詩','春眠不覺曉','處處聞啼鳥'] },
+    { body:'<p lang="ar" dir="rtl">مرحبا بالعالم</p><p lang="hi">नमस्ते दुनिया</p>', expected:['مرحبا بالعالم','नमस्ते दुनिया'] },
+    { body:'<blockquote><p>A quiet line.</p></blockquote><pre>  x = 1\n  y = 2</pre>', expected:['A quiet line.','x = 1','y = 2'] },
+    { body:'<h2>Results</h2><table><tr><th>Year</th><th>Value</th></tr><tr><td>2026</td><td>42</td></tr></table>', expected:['Results','Year','2026','42'] },
+  ]) {
+    const result = await parser(await fixture(sample.body)).parse(); const text = paragraphs(result).join('\n');
+    for (const expected of sample.expected) assert.ok(text.includes(expected), `Missing source text: ${expected}`);
+    assert.equal(result.book.contentVersion,2);
+  }
+});
+test('large synthetic reflowable corpus reports parser cost and preserves its final short line', async t => {
+  const count = 2400, body = Array.from({length:count},(_,i)=>`<p>Passage ${i}: A measured reading fixture with preserved text.</p>`).join('')+'<p>End.</p>';
+  const bytes = await fixture(body), before = process.memoryUsage().heapUsed, started = performance.now();
+  const result = await parser(bytes).parse();
+  assert.equal(paragraphs(result).length,count+1); assert.equal(paragraphs(result).at(-1),'End.');
+  t.diagnostic(JSON.stringify({fixture:'synthetic-2400-paragraphs',milliseconds:Math.round(performance.now()-started),heapDeltaBytes:process.memoryUsage().heapUsed-before,epubBytes:bytes.length,scope:'Node parser with mocked native storage, not Android memory/energy'}));
+});
+
+test('public-domain Alice corpus prepares complete chapter text with the current content model', async t => {
+  const corpus = path.join(__dirname,'fixtures/alice-epubjs.epub');
+  const bytes = new Uint8Array(fs.readFileSync(corpus)); const started = performance.now();
+  const result = await parser(bytes,{coverWrites:[]}).parse();
+  const text = paragraphs(result).join('\n');
+  assert.match(result.book.title,/Alice/i); assert.match(text,/rabbit-hole/i); assert.match(text,/sister/i); assert.match(text,/what a wonderful dream it had been/i);
+  const sources = new Set(result.pages.map(page => page.source.href));
+  for (let chapter = 1; chapter <= 10; chapter++) assert.ok(sources.has(`OPS/chapter_${String(chapter).padStart(3,'0')}.xhtml`));
+  assert.ok(result.pages.length>100); assert.equal(result.book.contentVersion,2);
+  t.diagnostic(JSON.stringify({fixture:'public-domain-Alice',pages:result.pages.length,epubBytes:bytes.length,milliseconds:Math.round(performance.now()-started),scope:'Real EPUB parser; native filesystem mocked'}));
+});

@@ -1,3 +1,6 @@
+import { epubLanguage, epubLanguageLabel, preferredEditions } from '../lib/epubLanguage';
+import { rememberCheckedEditions } from '../lib/checkedEditions';
+import type { LocalStore } from '../lib/localStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { CatalogBook } from '../lib/catalog';
@@ -11,6 +14,7 @@ export const EPUB_SOURCES = CATALOG_SOURCES.filter(item => item.id !== 'openlibr
 type SourceRow = SourceAvailability | { source: SourceAvailability['source']; state: 'checking'; editions: CatalogBook[] };
 interface Props {
   book: CatalogBook;
+  storage?: LocalStore;
   googleKey: string | null;
   keyLoading: boolean;
   onSetupGoogle: () => void;
@@ -21,28 +25,31 @@ interface Props {
 }
 
 /** Each provider can finish/fail independently. Metadata is not an EPUB promise. */
-export function EpubSources({ book, googleKey, keyLoading, onSetupGoogle, onGet, disabled, activeId, errors }: Props) {
+export function EpubSources({ storage, book, googleKey, keyLoading, onSetupGoogle, onGet, disabled, activeId, errors }: Props) {
   const palette = useAppTheme(), styles = useMemo(() => createStyles(palette), [palette]);
+  const [language, setLanguage] = useState('any');
+  useEffect(() => { let active = true; void storage?.loadJSONStrict<string>('epubLanguage').then(value => { if (active && value) setLanguage(epubLanguage(value)); }).catch(() => {}); return () => { active = false; }; }, [storage]);
   const [rows, setRows] = useState<SourceRow[]>([]);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const retry = useRef<(source: SourceAvailability['source']) => void>(() => {});
+  const retry = useRef<(source: SourceAvailability['source'], deep?: boolean) => void>(() => {});
   useEffect(() => {
     let alive = true, cursor = 0;
     const controllers = new Map<SourceAvailability['source'], AbortController>();
     setExpanded([]);
     setRows(EPUB_SOURCES.map(item => ({ source: item.id, state: 'checking', editions: [] })));
-    const run = async (source: SourceAvailability['source']) => {
+    const run = async (source: SourceAvailability['source'], deep = false) => {
       if (!alive || controllers.has(source)) return;
       const controller = new AbortController(); controllers.set(source, controller);
       setRows(current => current.map(row => row.source === source ? { source, state: 'checking', editions: [] } : row));
       try {
-        const result = await checkDiscoverySource(book, source, controller.signal, { googleBooksKey: googleKey });
+        const result = await checkDiscoverySource(book, source, controller.signal, { googleBooksKey: googleKey }, { pages: deep ? 3 : 1 });
+        if (alive && !controller.signal.aborted && storage) void rememberCheckedEditions(storage, book, result).catch(() => {});
         if (alive && !controller.signal.aborted) setRows(current => current.map(row => row.source === source ? result : row));
       } catch {
         if (alive && !controller.signal.aborted) setRows(current => current.map(row => row.source === source ? { source, state: 'error', editions: [], message: 'This source could not be checked. Try again.' } : row));
       } finally { if (controllers.get(source) === controller) controllers.delete(source); }
     };
-    retry.current = source => { void run(source); };
+    retry.current = (source, deep) => { void run(source, deep); };
     const sources = EPUB_SOURCES.filter(source => source.id !== 'google' || !keyLoading);
     void Promise.all(Array.from({ length: 3 }, async () => {
       while (alive && cursor < sources.length) await run(sources[cursor++].id);
@@ -56,15 +63,20 @@ export function EpubSources({ book, googleKey, keyLoading, onSetupGoogle, onGet,
     <Icon name={activeId === edition.id ? 'sync' : 'download'} size={17} color={palette.primary} spin={activeId === edition.id} />
     <Text style={styles.action}>{activeId === edition.id ? 'Adding…' : errors[edition.id] ? 'Retry' : edition.source === 'wikisource' ? 'Generate' : 'Download'}</Text>
   </Pressable>;
+  const languages = ['any', ...new Set(rows.flatMap(row => row.editions.flatMap(edition => edition.languages ?? [])).map(epubLanguage))];
   return <View style={styles.section}>
     <Text accessibilityRole="header" style={styles.heading}>EPUB sources</Text>
     <Text style={styles.caption}>Editions may differ in language and formatting.</Text>
-    {rows.map(row => {
+    {languages.length > 1 && <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+      {languages.map(code => <Pressable key={code} accessibilityRole="button" accessibilityLabel={`Prefer EPUB language: ${code === 'any' ? 'Any language' : epubLanguageLabel(code)}`} accessibilityState={{ selected: language === code }} style={styles.button} onPress={() => { setLanguage(code); void storage?.saveJSONStrict('epubLanguage', code).catch(() => {}); }}><Text style={[styles.action, language === code && { textDecorationLine: 'underline' }]}>{code === 'any' ? 'Any language' : epubLanguageLabel(code)}</Text></Pressable>)}
+    </View>}
+    {[...rows].sort((a, b) => Number(b.state === 'available') - Number(a.state === 'available')).map(sourceRow => {
+      const row = { ...sourceRow, editions: preferredEditions(sourceRow.editions, language) };
       const label = EPUB_SOURCES.find(source => source.id === row.source)!.label;
       const first = row.editions[0];
       const open = expanded.includes(row.source);
       const status = row.state === 'checking' ? row.source === 'google' && keyLoading ? 'Checking saved key…' : 'Checking…'
-        : row.state === 'available' ? `${row.source === 'wikisource' ? 'EPUB on request' : 'EPUB'}${first?.languages?.length ? ` · ${first.languages.join(', ')}` : ''}`
+        : row.state === 'available' ? `${row.source === 'wikisource' ? 'EPUB on request' : 'EPUB'}${first?.languages?.length ? ` · ${first.languages.map(epubLanguageLabel).join(', ')}` : ''}`
         : row.state === 'not-found' ? 'No matching EPUB found in this check.'
         : row.state === 'key-required' ? 'Personal API key needed' : 'Could not check this source.';
       return <View key={row.source} style={styles.source}>
@@ -73,7 +85,7 @@ export function EpubSources({ book, googleKey, keyLoading, onSetupGoogle, onGet,
           {row.state === 'checking' ? <View style={styles.indicator}><Icon name="sync" size={16} color={palette.muted} spin /></View>
             : first ? downloadAction(first, label, row.editions.length, 0)
             : row.source === 'google' && row.state === 'key-required' ? <Pressable onPress={() => { if (!disabled) onSetupGoogle(); }} disabled={disabled} accessibilityRole="button" accessibilityLabel="Google Books setup" accessibilityState={{ disabled }} style={styles.button}><Text style={styles.action}>{googleKey ? 'Manage key' : 'Add key'}</Text></Pressable>
-            : <Pressable onPress={() => { if (!disabled) retry.current(row.source); }} disabled={disabled} accessibilityRole="button" accessibilityLabel={`Retry EPUB check for ${label}`} accessibilityState={{ disabled }} style={styles.button}><Text style={styles.action}>Retry</Text></Pressable>}
+            : <Pressable onPress={() => { if (!disabled) retry.current(row.source, row.state === 'not-found'); }} disabled={disabled} accessibilityRole="button" accessibilityLabel={`Retry EPUB check for ${label}`} accessibilityState={{ disabled }} style={styles.button}><Text style={styles.action}>{row.state === 'not-found' ? 'Search more' : 'Retry'}</Text></Pressable>}
         </View>
         {'message' in row && row.message && row.state === 'error' && <Text style={styles.caption}>{row.message}</Text>}
         {first && errors[first.id] && <Text accessibilityRole="alert" style={styles.caption}>{errors[first.id]}</Text>}
@@ -84,7 +96,7 @@ export function EpubSources({ book, googleKey, keyLoading, onSetupGoogle, onGet,
         </Pressable>}
         {open && first && <Text style={styles.caption}>{first.title}</Text>}
         {open && row.editions.slice(1).map((edition, index) => <View key={edition.id}>
-          <View style={styles.line}><Text style={[styles.caption, styles.info]}>{edition.title}{edition.languages?.length ? ` · ${edition.languages.join(', ')}` : ''}</Text>{downloadAction(edition, label, row.editions.length, index + 1)}</View>
+          <View style={styles.line}><Text style={[styles.caption, styles.info]}>{edition.title}{edition.languages?.length ? ` · ${edition.languages.map(epubLanguageLabel).join(', ')}` : ''}</Text>{downloadAction(edition, label, row.editions.length, index + 1)}</View>
           {errors[edition.id] && <Text accessibilityRole="alert" style={styles.caption}>{errors[edition.id]}</Text>}
         </View>)}
       </View>;
