@@ -55,11 +55,11 @@ record. [Download the verified APK ZIP](https://github.com/gerdiedoo/folio-reade
   download preservation, and retention of another book's stored position.
   Android supplied real document permissions through the Files UI.
 
-The full emulator journey has not passed in this batch. The latest run stopped
-after the incoming-file checks when its Library helper searched for a virtualized
-book below the visible rows. That helper now scrolls while finding the book; its
-combined emulator rerun remains pending. Earlier direct ADB intents could not
-grant document access from root; the test uses Android Files instead.
+The full 1.1.0 emulator journey subsequently
+[passed](https://github.com/gerdiedoo/folio-reader/actions/runs/46940152322)
+after its Library helper was corrected to scroll to virtualized rows. Earlier
+direct ADB intents could not grant document access from root; the test uses
+Android Files instead.
 
 The external search URL and browser-launch failure handling have regression
 coverage. Live Anna's Archive availability, browser download behavior, phone

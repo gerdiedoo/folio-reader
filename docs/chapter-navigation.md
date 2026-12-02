@@ -32,3 +32,22 @@ EPUB 2/3 navigation, unchanged cached text/anchors, playback boundaries, and pre
 Scroll jumps. The original EPUB shown in the screenshots was not attached, so its
 exact publisher markup has not been tested. The Android journey also checks the
 original heading in Contents and the absence of an invented chapter label.
+
+## Verification
+
+Folio Dev 1.1.1 application source:
+`9273e9c71e0475aeaf1eb9471dcef0d55c3a3a9e`.
+[APK ZIP](https://github.com/gerdiedoo/folio-reader/actions/runs/46950137442/artifacts/15643198484).
+
+All 708 regression tests, TypeScript checking, Android/iOS Hermes exports, and
+13 emulator-helper tests passed. The GitHub build also passed its disposable
+PostgreSQL isolation checks. The complete
+[Android execution journey](https://github.com/gerdiedoo/folio-reader/actions/runs/46950137442/job/143715739028)
+passed, including the new source-heading/Contents assertion, theme changes,
+Open/Share imports, duplicate detection, completion, book editing, Library search,
+reopening/restarting, bookmarks, and saved reflections. Tests use generated books
+and Guest data, not the user's account or the pictured EPUB.
+
+The address selector and persistence/error handling have regression coverage.
+Live mirror availability and the exact pictured EPUB remain unverified; use
+**Open site** to check an address on the phone's network.
