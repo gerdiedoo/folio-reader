@@ -217,7 +217,8 @@ def replace_editor_text(label, text):
     old=field.get('text','')
     adb('shell','input','keyevent','KEYCODE_MOVE_END')
     if old: adb('shell','input','keyevent',*(['KEYCODE_DEL']*len(old)))
-    field_text(label,'')
+    # Android exposes the placeholder as accessible text for an empty EditText.
+    # Verify the complete replacement below rather than expecting an empty node.
     adb('shell','input','text',text.replace(' ','%s'));field_text(label,text)
 
 def check_book_editor():
