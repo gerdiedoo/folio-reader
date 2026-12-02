@@ -10,7 +10,11 @@ import { Icon, IconName } from './ui/Icon';
 import { choiceAppearance, choiceStyles } from './ui/choiceStyles';
 import { ModalShell } from './ui/ModalShell';
 
+import type { EpubSourceControls } from '../lib/epubSourcePreferences';
+import { EpubSourceSettings } from './EpubSourceSettings';
+
 interface SettingsSheetProps {
+  sourceSettings?: EpubSourceControls;
   settings: ReadingSettings;
   onSave: (changes: Partial<ReadingSettings>) => Promise<boolean>;
   saveStatus?: 'loading' | 'ready' | 'error';
@@ -24,7 +28,7 @@ interface SettingsSheetProps {
   bottomSpace?: number;
 }
 
-type SheetTab = 'font' | 'themes' | 'info';
+type SheetTab = 'font' | 'themes' | 'info' | 'sources';
 
 const TOTAL_STEPS = 8;
 
@@ -49,7 +53,7 @@ const MARGIN_OPTIONS: { id: Margins; icon: IconName }[] = [
 
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
-  settings,
+  settings, sourceSettings,
   onSave,
   onClose,
   saveStatus = 'ready',
@@ -112,6 +116,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     { id: 'font', label: 'Font & Layout', icon: 'menu_book' },
     { id: 'themes', label: 'Themes', icon: 'palette' },
     { id: 'info', label: 'Reading Info', icon: 'speed' },
+    ...(!isSheetOnly && sourceSettings ? [{ id: 'sources' as const, label: 'Book sources', icon: 'hub' }] : []),
   ];
 
   const body = (
@@ -121,7 +126,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         <View style={styles.headerRow}>
           <View style={styles.headerLeft}>
             <Icon name="format_size" size={22} color={colors.primary} />
-            <Text accessibilityRole="header" style={styles.headerTitle}>Reading settings</Text>
+            <Text accessibilityRole="header" style={styles.headerTitle}>{isSheetOnly ? 'Reading settings' : 'Settings'}</Text>
           </View>
           {isSheetOnly && (
             <Pressable disabled={locked} onPress={close} accessibilityRole="button" accessibilityLabel="Close Settings" style={styles.closeBtn}>
@@ -161,7 +166,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         </ScrollView>
 
         {/* Preview is useful for font and theme choices; Reading Info stays compact. */}
-        {activeTab !== 'info' && <View style={[styles.preview, { backgroundColor: paper.bg }]}>
+        {(activeTab === 'font' || activeTab === 'themes') && <View style={[styles.preview, { backgroundColor: paper.bg }]}>
           <View style={styles.previewHead}>
             <Text style={[styles.previewLabel, { color: paper.fg }]}>LIVE TYPOGRAPHY PREVIEW</Text>
             <Text style={[styles.previewFont, { color: paper.fg }]}>
@@ -464,7 +469,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </View>
         )}
 
-        {(saveStatus === 'loading' || saveNotice || error) && (
+        {activeTab === 'sources' && sourceSettings && <EpubSourceSettings sources={sourceSettings} />}
+
+        {activeTab !== 'sources' && (saveStatus === 'loading' || saveNotice || error) && (
           <View style={styles.card}>
             <Text accessibilityLiveRegion="polite" style={[type.bodySm, { color: colors.onSurface }]}>
               {saveStatus === 'loading' ? 'Loading saved reading preferences…' : error || saveNotice}
@@ -477,14 +484,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </View>
         )}
 
-        <View style={styles.actionRow}>
+        {activeTab !== 'sources' && <View style={styles.actionRow}>
           <Pressable disabled={locked} onPress={reset} accessibilityRole="button" accessibilityLabel="Reset Defaults" accessibilityState={{ disabled: locked }} style={[styles.actionBtn, styles.actionSlot, { backgroundColor: colors.surfaceContainer }]}>
             <Text style={[styles.actionText, { color: colors.muted }]}>Reset Defaults</Text>
           </Pressable>
           <Pressable disabled={locked || saveStatus !== 'ready'} onPress={apply} accessibilityRole="button" accessibilityLabel="Keep Changes" accessibilityState={{ disabled: locked || saveStatus !== 'ready', busy: saving }} style={[styles.actionBtn, styles.actionSlot, { backgroundColor: colors.primaryContainer }]}>
             <Text style={[styles.actionText, { color: '#fff' }]}>{saving ? 'Saving…' : 'Keep Changes'}</Text>
           </Pressable>
-        </View>
+        </View>}
         {!isSheetOnly && <Text style={{ ...type.bodySm, color: colors.muted, textAlign: 'center', paddingTop: 8 }}>
           {process.env.EXPO_PUBLIC_APP_VARIANT === 'development' ? 'Folio Dev' : 'Folio'} {appConfig.expo.version}
         </Text>}

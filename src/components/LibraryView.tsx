@@ -40,7 +40,10 @@ import { ModalShell } from './ui/ModalShell';
 import { ProgressBar } from './ui/ProgressBar';
 import { renderShelfChip, renderShelfSort, renderShelfViewOptions, shelfStyles } from './ui/ShelfControls';
 
+import type { EpubSourceControls } from '../lib/epubSourcePreferences';
+
 interface LibraryViewProps {
+  sourceSettings?: EpubSourceControls;
   visible?: boolean;
   searchRequest?: number;
   onSearchRequestHandled?: () => void;
@@ -109,7 +112,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   visible: isVisible = true,
   searchRequest = 0,
   onSearchRequestHandled,
-  storage,
+  storage, sourceSettings,
   bookmarkCount = 0, onOpenBookmarks,
   books,
   availableBookIds,
@@ -788,7 +791,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     </View>
       {browseOpen && (
         <BrowseBooksScreen
-          storage={storage}
+          storage={storage} sourceSettings={sourceSettings}
           books={books}
           availableBookIds={availableBookIds}
           viewMode={browseViewMode}

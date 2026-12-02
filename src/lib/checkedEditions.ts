@@ -1,3 +1,4 @@
+import { EPUB_SOURCE_IDS, type EpubSourceId } from './epubSourcePreferences';
 import type { CatalogBook } from './catalog';
 import type { SourceAvailability } from './discoveryCatalog';
 import { withArchiveLock } from './archiveQueue';
@@ -8,9 +9,14 @@ function read(value: unknown, now: number): CheckedBook[] {
   if (!Array.isArray(value)) return [];
   return value.filter(entry => entry && Number.isFinite(entry.checkedAt) && entry.checkedAt <= now && now - entry.checkedAt < DAY && typeof entry.book?.id === 'string' && typeof entry.book.title === 'string' && typeof entry.book.author === 'string' && Array.isArray(entry.book.epubEditions) && entry.book.epubEditions.length).slice(-60);
 }
-export async function checkedBooks(storage: Storage, now = Date.now()): Promise<CatalogBook[]> {
+export async function checkedBooks(storage: Storage, now = Date.now(), enabled: readonly EpubSourceId[] = EPUB_SOURCE_IDS): Promise<CatalogBook[]> {
   const books = new Map<string, CatalogBook>();
-  for (const entry of read(await storage.loadJSONStrict(KEY), now)) { const old = books.get(entry.book.id); books.set(entry.book.id, { ...entry.book, epubEditions: [...(old?.epubEditions ?? []), ...entry.book.epubEditions!] }); }
+  for (const entry of read(await storage.loadJSONStrict(KEY), now)) {
+    if (!enabled.includes(entry.source as EpubSourceId)) continue;
+    const editions = entry.book.epubEditions!.filter(edition => edition.source !== 'openlibrary' && enabled.includes(edition.source ?? 'gutenberg'));
+    if (!editions.length) continue;
+    const old = books.get(entry.book.id); books.set(entry.book.id, { ...entry.book, epubEditions: [...(old?.epubEditions ?? []), ...editions] });
+  }
   return [...books.values()];
 }
 export async function rememberCheckedEditions(storage: Storage, book: CatalogBook, result: SourceAvailability, now = Date.now()): Promise<void> {

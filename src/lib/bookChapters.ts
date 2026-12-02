@@ -1,6 +1,12 @@
 import type { BookContentPage, BookSection } from '../types';
 import type { EpubNavigationEntry } from './epubNavigation';
 
+/** Decorative labels come only from the book's navigation or source heading. */
+export function chapterBannerLabel(title: string): string {
+  const prefix = title.split(/\s*[:·]\s*|\s+[—–]\s+/u)[0].trim();
+  return /^(?:(?:chapter|part|book)\s+.+|\d+|[ivxlcdm]+)$/iu.test(prefix) ? prefix : title;
+}
+
 export const wordsInFirstBlock = (page: BookContentPage) => (page.dropCap + page.paragraph1).match(/\S+/gu)?.length ?? 0;
 export function chapterTitleAtWord(page: BookContentPage, word = 0): string {
   let title = page.section?.title ?? page.chapterNumber;

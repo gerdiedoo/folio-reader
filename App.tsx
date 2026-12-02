@@ -27,6 +27,7 @@ import { createRetryableWriter } from './src/lib/retryableCreate';
 import { BookmarkSheet } from './src/components/BookmarkSheet';
 import { FlashcardModal } from './src/components/FlashcardModal';
 import { Header, HEADER_HEIGHT } from './src/components/Header';
+import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
 import { ProfileModal } from './src/components/ProfileModal';
@@ -108,6 +109,7 @@ interface ReadingSpaceProps { user: UserProfile | null; scope: string; hasLegacy
 function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob }: ReadingSpaceProps & { onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[]) => Promise<BookRemovalResult> }) {
   const storage = useMemo(() => createReplicatedStore(createLocalStore(scope), randomUUID, Boolean(user)), [scope]);
   const { loadJSON, removeBookFiles, saveJSON, savePages } = storage;
+  const epubSources = useEpubSourcePreferences(storage);
   const pageCache = useMemo(() => createBookPageCache(storage.loadPages, 2), [storage]);
   const libraryStore = useMemo(() => createLibraryStore(storage), [storage]);
   const cloud = useMemo(() => createSyncAccountRepository(supabase, user?.id ?? null, storage), [user?.id, storage]);
@@ -902,6 +904,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
+            sourceSettings={epubSources}
             bookmarkCount={bookmarks.length}
             onOpenBookmarks={() => setLibraryBookmarksOpen(true)}
             books={books}
@@ -1000,7 +1003,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         )}
 
         {activeTab === 'settings' && (
-          <SettingsSheet
+          <SettingsSheet sourceSettings={epubSources}
             settings={settings}
             onSave={saveSettingsFromSheet}
             saveStatus={readerSettings.status}

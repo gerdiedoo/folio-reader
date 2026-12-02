@@ -17,7 +17,7 @@ import {
   FlatListProps,
 } from 'react-native';
 import { sourceTextLines, sourceLineAt, sourceLineForWord, type SourceLine } from '../lib/textLines';
-import { readingChapters, readingChapterIndex, chapterTitleForQuote } from '../lib/bookChapters';
+import { readingChapters, readingChapterIndex, chapterTitleForQuote, chapterBannerLabel } from '../lib/bookChapters';
 import { StructuredBlock } from './StructuredBlock';
 import { sliceRuns } from '../lib/richText';
 import { paginateContent, displayPageForPosition } from '../lib/readerPagination';
@@ -227,6 +227,8 @@ const Paragraph = React.memo<ParagraphProps>(
 interface PageBlockProps {
   page: BookContentPage;
   showChapterHeader: boolean;
+  sourceFirstWords?: number;
+  visibleWords?: { start: number; end: number };
   hls: HighlightEntry[];
   textStyle: object;
   dropStyle: object;
@@ -250,7 +252,7 @@ function MeasuredSourceBlock({ page, block, start, onLines, children, margin = 0
 }
 
 const PageBlock = React.memo<PageBlockProps>(
-  ({ page, showChapterHeader, hls, textStyle, dropStyle, fg, accent, onTap, onLink, onBlockLines, onOpen }) => {
+  ({ page, showChapterHeader, sourceFirstWords, visibleWords, hls, textStyle, dropStyle, fg, accent, onTap, onLink, onBlockLines, onOpen }) => {
     const p1 = page.dropCap + page.paragraph1;
     const p2 = page.paragraph2Lead + page.highlightedText + page.paragraph2Rest;
 
@@ -270,9 +272,25 @@ const PageBlock = React.memo<PageBlockProps>(
           </View>
         )}
 
-        {page.rich ? page.rich.map((block, index) => block ? <MeasuredSourceBlock key={index} page={page.pageNumber} block={index} start={index ? (p1.match(/\S+/gu) || []).length : 0} margin={index ? 14 : 0} onLines={block.kind === 'image' || block.kind === 'table' ? undefined : onBlockLines}>
-          {onLines => <StructuredBlock block={block} ink={fg} accent={accent} renderText={(text, runs, extra, heading) => <Paragraph full={text} runs={runs} hls={hls} textStyle={[textStyle, extra]} dropStyle={dropStyle} onTap={onTap} onOpen={open} onLink={onLink} heading={heading} onLines={onLines} />} />}
-        </MeasuredSourceBlock> : null) : <>
+        {page.rich ? page.rich.map((block, index) => {
+          if (!block) return null;
+          const sourceWord = index ? sourceFirstWords ?? (p1.match(/\S+/gu) || []).length : 0;
+          const section = page.sectionStarts?.filter(start => start.block === index && !start.section.id.startsWith('document:')).at(-1)?.section;
+          const banner = section && (!visibleWords || sourceWord >= visibleWords.start && (sourceWord < visibleWords.end || visibleWords.start === visibleWords.end));
+          // Fragments keep source blocks as native siblings: their measured Y includes the banner.
+          return <React.Fragment key={index}>
+            {banner && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.chapterHead, { marginTop: index ? 18 : 0 }]} onLayout={onBlockLines ? event => {
+              const { y, height } = event.nativeEvent.layout;
+              onBlockLines(page.pageNumber, index + 2, [{ word: sourceWord, y, height }]);
+            } : undefined}>
+              <Text style={[styles.chapterNo, { color: accent, textTransform: 'uppercase' }]}>{chapterBannerLabel(section.title)}</Text>
+              <View style={[styles.rule, { backgroundColor: accent }]} />
+            </View>}
+            <MeasuredSourceBlock page={page.pageNumber} block={index} start={index ? (p1.match(/\S+/gu) || []).length : 0} margin={index && !banner ? 14 : 0} onLines={block.kind === 'image' || block.kind === 'table' ? undefined : onBlockLines}>
+              {onLines => <StructuredBlock block={block} ink={fg} accent={accent} renderText={(text, runs, extra, heading) => <Paragraph full={text} runs={runs} hls={hls} textStyle={[textStyle, extra]} dropStyle={dropStyle} onTap={onTap} onOpen={open} onLink={onLink} heading={heading} onLines={onLines} />} />}
+            </MeasuredSourceBlock>
+          </React.Fragment>;
+        }) : <>
           <MeasuredSourceBlock page={page.pageNumber} block={0} start={0} onLines={onBlockLines}>{onLines => <Paragraph full={p1} hls={hls} dropCap textStyle={textStyle} dropStyle={dropStyle} onTap={onTap} onOpen={open} onLines={onLines} />}</MeasuredSourceBlock>
           {p2.length > 0 && <MeasuredSourceBlock page={page.pageNumber} block={1} start={(p1.match(/\S+/gu) || []).length} margin={14} onLines={onBlockLines}>{onLines => <Paragraph full={p2} hls={hls} indent textStyle={textStyle} dropStyle={dropStyle} onTap={onTap} onOpen={open} onLines={onLines} />}</MeasuredSourceBlock>}
         </>}
@@ -502,7 +520,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const fontFamily = readerFontFamily(settings.font);
   const hPad = MARGINS[settings.margins];
 
-  const scrollLayout = JSON.stringify(['source-headings-v1', winWidth, fontScale, settings.font, baseSize, lineHeight, hPad]);
+  const scrollLayout = JSON.stringify(['section-banners-v2', winWidth, fontScale, settings.font, baseSize, lineHeight, hPad]);
   const scrollEpoch = scrollSession.current.epoch;
   const restoreScrollRef = useRef<() => void>(() => {});
   const recordScrollRef = useRef<(offset: number) => void>(() => {});
@@ -515,7 +533,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     const row = session.rows.get(target.pageNumber);
     if (!row) return;
     const lines = [...measuredLines.current.entries()].filter(([key]) => key.startsWith(`${target.pageNumber}:`)).flatMap(([,value]) => value);
-    const line = !exact && session.wordRestore ? sourceLineForWord(lines, session.wordRestore.word) : undefined;
+    const bannerLine = !exact && session.wordRestore ? [2, 3].flatMap(block => measuredLines.current.get(`${target.pageNumber}:${block}`) ?? []).find(line => line.word === session.wordRestore!.word) : undefined;
+    const line = bannerLine ?? (!exact && session.wordRestore ? sourceLineForWord(lines, session.wordRestore.word) : undefined);
     if (!exact && !line) return;
     const inRow = exact?.offset ?? line!.y;
     const offset = Math.min(row.y + Math.min(inRow, Math.max(0, row.height - 1)), Math.max(0, session.contentHeight - session.height));
@@ -839,9 +858,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     measuredLines.current.set(`${page}:${block}`, lines); restoreScrollRef.current();
   }, [listKey, scrollLayout, scrollEpoch]);
   const renderPage = useCallback(
-    (p: BookContentPage, idx: number, showChapterHeader?: boolean) => (
+    (p: BookContentPage, idx: number, showChapterHeader?: boolean, visibleWords?: { start: number; end: number }) => (
       <PageBlock
         page={p}
+        sourceFirstWords={(pages[idx].dropCap + pages[idx].paragraph1).match(/\S+/gu)?.length ?? 0}
+        visibleWords={visibleWords}
         showChapterHeader={
           showChapterHeader ??
           (flowMode === 'paginated' ||
@@ -1234,7 +1255,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   renderPage(
                     paginatedPages[paginatedIndex].page,
                     paginatedPages[paginatedIndex].sourceIndex,
-                    paginatedPages[paginatedIndex].showChapterHeader
+                    paginatedPages[paginatedIndex].showChapterHeader,
+                    { start: paginatedPages[paginatedIndex].startWord, end: paginatedPages[paginatedIndex].endWord }
                   )}
               </Pressable>
             </ScrollView>

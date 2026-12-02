@@ -50,6 +50,7 @@ const MI: Record<string, MIName> = {
   add: 'add',
   mic: 'mic',
   edit_note: 'edit-note',
+  edit: 'edit',
   translate: 'translate',
   ios_share: 'ios-share',
   delete: 'delete',

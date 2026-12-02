@@ -1,4 +1,5 @@
 import type { BookContentPage, ReadingPosition } from '../types';
+import { wordsInFirstBlock } from './bookChapters';
 import { sliceRichWords } from './richText';
 
 export interface PaginatedPage {
@@ -56,7 +57,8 @@ export function paginateContent(
     let firstSegment = true;
 
     while (firstOffset < firstParagraph.length || secondOffset < secondParagraph.length) {
-      const chapterHeaderLines = firstSegment && !source.rich ? 3 : 0;
+      const startsHere = source.sectionStarts?.some(start => !start.section.id.startsWith('document:') && (start.block === 0 ? 0 : wordsInFirstBlock(source)) === wordOffset);
+      const chapterHeaderLines = (firstSegment && !source.rich || startsHere) ? 3 : 0;
       let remainingLines = Math.max(1, maxLines - chapterHeaderLines);
       const firstStart = firstOffset;
       const firstCount = Math.min(remainingLines, firstParagraph.length - firstOffset);
