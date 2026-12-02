@@ -351,7 +351,7 @@ def reader_colors(theme, surface, selected, ink, muted):
     raise AssertionError('Reader chrome did not follow '+theme+': '+json.dumps(last))
 
 def set_theme(name):
-    tap('Settings');tap('Themes');tap(name);tap_scrolled('Keep Changes')
+    tap('Settings');tap('Themes');tap(name+' page theme');tap_scrolled('Keep Changes')
 
 def check_reader_themes():
     point=reveal_library_book('Folio device journey by Folio test fixture.')

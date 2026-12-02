@@ -16,6 +16,7 @@ on:
       - scripts/build-main-apk.cjs
       - scripts/read-main-client-settings.cjs
       - scripts/compare-apk-inputs.cjs
+      - scripts/eas-local-build/**
       - scripts/report-eas-build-error.cjs
       - scripts/device-checks/**
       - assets/**
@@ -100,9 +101,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install locked local EAS build helper
+        if: steps.reused-apk.outcome != 'success'
+        run: npm ci --prefix scripts/eas-local-build
       - name: Build signed main APK with the Expo production environment
         if: steps.reused-apk.outcome != 'success'
         env:
+          EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/scripts/eas-local-build/node_modules/.bin/eas-cli-local-build-plugin
           GRADLE_OPTS: -Dorg.gradle.workers.max=2
           CMAKE_BUILD_PARALLEL_LEVEL: '2'
         run: |

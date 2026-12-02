@@ -9,6 +9,7 @@ function toolchain(workflow,kind='dev'){
   steps.find(s=>s.uses?.startsWith('actions/setup-node@')),
   steps.find(s=>s.uses?.startsWith('expo/expo-github-action@')),
   steps.find(s=>s.uses?.startsWith('actions/setup-java@')),
+  steps.find(s=>s.name==='Install locked local EAS build helper'),
   ...(kind==='main'?[steps.find(s=>s.name==='Build signed main APK with the Expo production environment')]:[
    steps.find(s=>s.name==='Load the test profile for local EAS config evaluation'),
    steps.find(s=>s.name==='Build standalone Android APK on this runner'),
@@ -25,7 +26,7 @@ if(require.main===module){
   const baseline=process.argv[2];if(!/^[a-f0-9]{40}$/i.test(baseline))throw Error('Unknown APK source');
   const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe']});
   const kind=process.argv[3]==='main'?'main':'dev';
-  const inputs=[...BUILD_INPUTS,...(kind==='main'?['scripts/build-main-apk.cjs','scripts/read-main-client-settings.cjs','scripts/report-eas-build-error.cjs']:[])];
+  const inputs=[...BUILD_INPUTS,'scripts/eas-local-build',...(kind==='main'?['scripts/build-main-apk.cjs','scripts/read-main-client-settings.cjs','scripts/report-eas-build-error.cjs']:[])];
   const tree=revision=>git('ls-tree','-r',revision,'--',...inputs);
   const workflow=kind==='main'?'.github/workflows/build-folio-main.yml':'.github/workflows/build-folio-dev.yml';
   matches=tree(baseline)===tree('HEAD')&&matchesToolchain(yaml.parse(git('show',baseline+':'+workflow)),yaml.parse(fs.readFileSync(workflow,'utf8')),kind);
