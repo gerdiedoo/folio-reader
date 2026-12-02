@@ -24,7 +24,7 @@ replaced by incoming book details.
 
 Verification includes source regression tests, Expo autolinking and generated
 manifest inspection, and Android smoke checks for warm Open, cold Share,
-generic-MIME Share, duplicate suppression, original-file preservation, and
+duplicate suppression, original-file preservation, and
 unchanged progress in another book. The same Android journey samples rendered
 reader control and label colors after switching to Charcoal and Sepia. Actual
 browser/provider behavior and TalkBack still need phone testing.

@@ -56,9 +56,11 @@ def reveal_library_book(label):
     # Scroll it clear of that overlay before choosing a physical tap coordinate.
     size=adb('shell','wm','size').decode()
     width,height=map(int,re.findall(r'(\d+)x(\d+)',size)[-1])
+    box=[];tab_top=None
     for _ in range(5):
-        node=find(label,contains=True)
-        box=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
+        try:node=find(label,contains=True,timeout=2)
+        except AssertionError:node=None
+        box=list(map(int,re.findall(r'\d+',node.get('bounds','')))) if node is not None else []
         tabs=[list(map(int,re.findall(r'\d+',item.get('bounds','')))) for item in nodes()
               if item.get('content-desc') in ['Library','Reading','Notebook','Settings']]
         tab_top=min((bounds[1] for bounds in tabs if len(bounds)==4 and bounds[1]>height*.5),default=None)
@@ -417,8 +419,8 @@ def run():
         # Retry only while that same picker is still visible, never in Folio.
         if not any('documentsui' in node.get('package','') for node in nodes()):raise
         tap('folio-device-journey.epub');find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
-    check_incoming_epubs()
     check_reader_themes()
+    check_incoming_epubs()
     check_book_completion()
     check_book_editor()
     check_library_search()
