@@ -28,3 +28,31 @@ duplicate suppression, original-file preservation, and
 unchanged progress in another book. The same Android journey samples rendered
 reader control and label colors after switching to Charcoal and Sepia. Actual
 browser/provider behavior and TalkBack still need phone testing.
+
+## Verified on 2 December 2026
+
+The Folio Dev 1.1.0 APK was compiled from
+`d7ded141ca8fbf6ae481d46dab696befd14ff451` and reused only after checking all
+application and compiler inputs. Later commits update device checks and this
+record. [Download the verified APK ZIP](https://github.com/gerdiedoo/folio-reader/actions/runs/46936862341/artifacts/15638580456).
+
+- All 697 application regression tests and TypeScript checking passed. Android
+  and iOS Hermes exports passed; all 13 emulator-helper unit tests passed.
+- [Native theme checks](https://github.com/gerdiedoo/folio-reader/actions/runs/46933014811/job/143649132798)
+  verified actual Charcoal and Sepia control backgrounds and title/footer ink.
+  Completion and combined book editing also survived process restarts.
+- [Native incoming-file checks](https://github.com/gerdiedoo/folio-reader/actions/runs/46936862341/job/143662023196)
+  passed warm Files Open, cold Files Share, duplicate suppression, original
+  download preservation, and retention of another book's stored position.
+  Android supplied real document permissions through the Files UI.
+
+The full emulator journey has not passed in this batch. The latest run stopped
+after the incoming-file checks when its Library helper searched for a virtualized
+book below the visible rows. That helper now scrolls while finding the book; its
+combined emulator rerun remains pending. Earlier direct ADB intents could not
+grant document access from root; the test uses Android Files instead.
+
+The external search URL and browser-launch failure handling have regression
+coverage. Live Anna's Archive availability, browser download behavior, phone
+TalkBack, and iOS file handoff were not verified. Android requires the explicit
+Open/Share action; it does not silently watch the Downloads folder.
