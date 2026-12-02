@@ -108,7 +108,14 @@ def focused_field(label,timeout=20):
         ready=keyboard_ready(adb('shell','dumpsys','input_method').decode(errors='replace'),PACKAGE)
         if node.get('focused')=='true' and node.get('package')==PACKAGE and ready:
             stable+=1
-            if stable>=2:return node
+            if stable>=2:
+                # Exercise Android's keyboard event path without changing text,
+                # then confirm the editor retained focus before sending characters.
+                adb('shell','input','keyevent','KEYCODE_MOVE_END')
+                current=find(label,timeout=3)
+                if current.get('focused')=='true' and current.get('text')==node.get('text'):
+                    return current
+                stable=0
         else:stable=0
         time.sleep(.3)
     raise AssertionError('Android editor/keyboard was not ready: '+json.dumps({'field':label,'focused':node.get('focused'),'keyboard_ready':ready}))
@@ -289,10 +296,10 @@ def run():
         tap('folio-device-journey.epub')
     find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
     check_book_completion()
+    check_book_editor()
     check_library_search()
     check_free_books_controls()
     check_google_books_key()
-    check_book_editor()
     book_point=reveal_library_book('Folio device journey by Folio test fixture.')
     screenshot('02-imported-library');memory_snapshot('02-imported-library')
     adb('shell','input','tap',*map(str,book_point));time.sleep(.4)
@@ -333,7 +340,8 @@ except Exception as error:
         inputs=[node.attrib for node in snapshot if node.get('class','').endswith('EditText')]
         runtime=adb('logcat','-d','-v','brief','ReactNativeJS:V','AndroidRuntime:E','*:S',check=False).decode(errors='replace')[-2200:]
         completion=json.loads((OUT/'completion-check.json').read_text()) if (OUT/'completion-check.json').exists() else None
-        message=json.dumps({'error':str(error),'completion':completion,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
+        editor=json.loads((OUT/'book-editor-check.json').read_text()) if (OUT/'book-editor-check.json').exists() else None
+        message=json.dumps({'error':str(error),'completion':completion,'editor':editor,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
         print('::error title=Android reading journey failed::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
     except Exception:pass
     try:screenshot('failure')
