@@ -20,7 +20,7 @@ import {
 import { browseLibrary, continueReadingBook, hasReadingHistory, libraryBookStatus, displayedBookProgress, type LibraryFilter, type LibrarySort } from '../lib/libraryBrowser';
 import { libraryViewPreferences, type LibraryViewPreferences } from '../lib/libraryViewPreferences';
 import { bookShelfLayout } from '../lib/bookShelfLayout';
-import { coverImageUrl, normalizeCoverTint, type BookCoverDraft, type CoverSaveResult } from '../lib/bookCover';
+import { bookMetadata, coverImageUrl, normalizeCoverTint, type BookCoverDraft, type CoverSaveResult } from '../lib/bookCover';
 import type { BookRemovalResult } from '../lib/bookRemoval';
 import { parseEpubFile } from '../lib/epubParser';
 import type { LocalStore } from '../lib/localStore';
@@ -457,12 +457,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           }}
           disabled={libraryStatus !== 'ready'}
           accessibilityRole="button"
-          accessibilityLabel={`Customize cover for ${selectedBook.title}`}
+          accessibilityLabel={`Edit book ${selectedBook.title}`}
           accessibilityState={{ disabled: libraryStatus !== 'ready' }}
           style={styles.detailsCustomizeButton}
         >
-          <Icon name="palette" size={18} color={colors.primary} />
-          <Text style={styles.detailsCustomizeText}>Customize cover</Text>
+          <Icon name="edit" size={18} color={colors.primary} />
+          <Text style={styles.detailsCustomizeText}>Edit book</Text>
         </Pressable>
         <Pressable onPress={() => { if (libraryStatus === 'ready') setRemovingBook(selectedBook); }} disabled={libraryStatus !== 'ready'} accessibilityRole="button" accessibilityLabel={`Manage removal of ${selectedBook.title}`} style={styles.removeBtn}>
           <Text style={styles.removeText}>Remove book from Library</Text>
@@ -523,10 +523,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </Pressable>
               {!selecting && <View pointerEvents="box-none" style={viewMode === 'grid' ? styles.coverActions : StyleSheet.absoluteFill}>
                 <Pressable onPress={() => { if (libraryStatus === 'ready') setEditing(b); }} disabled={libraryStatus !== 'ready'}
-                  accessibilityRole="button" accessibilityLabel={`Customize cover for ${b.title}`} accessibilityState={{ disabled: libraryStatus !== 'ready' }}
+                  accessibilityRole="button" accessibilityLabel={`Edit book ${b.title}`} accessibilityState={{ disabled: libraryStatus !== 'ready' }}
                   style={viewMode === 'grid' ? styles.shelfEditTarget : styles.editBookAction}>
                   <View pointerEvents="none" style={viewMode === 'grid' ? styles.shelfEditFace : undefined}>
-                    <Icon name="palette" size={20} color={viewMode === 'grid' ? '#605e5a' : colors.primary} />
+                    <Icon name="edit" size={20} color={viewMode === 'grid' ? '#605e5a' : colors.primary} />
                   </View>
                 </Pressable>
               </View>}
@@ -794,6 +794,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {selectionDialog}
       {editing && (
         <CoverEditor
+          key={editing.id}
           book={editing}
           globalStyle={globalCoverStyle}
           onClose={() => setEditing(null)}
@@ -815,6 +816,8 @@ export const CoverEditor: React.FC<{
 }> = ({ book, globalStyle, onClose, onSave }) => {
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const [title, setTitle] = useState(book.title);
+  const [author, setAuthor] = useState(book.author || '');
   const [style, setStyle] = useState<'image' | 'typographic'>(book.coverStyle || globalStyle);
   const [url, setUrl] = useState(book.coverUrl?.startsWith('http') ? book.coverUrl : '');
   const [pickedUri, setPickedUri] = useState<string | undefined>(undefined);
@@ -839,7 +842,7 @@ export const CoverEditor: React.FC<{
       const image: BookCoverDraft['image'] = style !== 'image' ? { kind: 'keep' }
         : pickedUri ? { kind: 'photo', uri: pickedUri }
         : url.trim() ? { kind: 'url', url: coverImageUrl(url) } : { kind: 'keep' };
-      draft = { style, tint, image };
+      draft = { style, tint, image, metadata: bookMetadata(title, author) };
     } catch (error) { setSaveError(error instanceof Error ? error.message : 'Enter a valid image URL.'); return; }
     savePending.current = true; setSaving(true);
     try {
@@ -847,7 +850,7 @@ export const CoverEditor: React.FC<{
       if (!mounted.current) return;
       if (result.saved) onClose();
       else setSaveError(result.message);
-    } catch { if (mounted.current) setSaveError('The cover change could not be confirmed. Your draft is still here; check the cover in Library before retrying.'); }
+    } catch { if (mounted.current) setSaveError('The book changes could not be confirmed. Your draft is still here; check the book in Library before retrying.'); }
     finally { savePending.current = false; if (mounted.current) setSaving(false); }
   };
 
@@ -871,26 +874,44 @@ export const CoverEditor: React.FC<{
   };
 
   return (
-    <ModalShell onClose={close} maxWidth={400} cardStyle={{ maxHeight: '88%' }}>
+    <ModalShell onClose={close} maxWidth={440} cardStyle={{ maxHeight: '88%' }}>
       <View style={styles.editHead}>
-        <Text accessibilityRole="header" style={styles.editTitle}>Customize cover</Text>
+        <Text accessibilityRole="header" style={styles.editTitle}>Edit book</Text>
         <Pressable onPress={close} disabled={busy} accessibilityRole="button" accessibilityLabel="Close book editor" accessibilityState={{ disabled: busy }} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="close" size={20} color={colors.muted} />
         </Pressable>
       </View>
 
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }} keyboardShouldPersistTaps="handled">
-          <View style={{ alignItems: 'center' }}>
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: 16, gap: 14 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          <View style={styles.editPreview}>
             <BookCover
-              book={book}
+              book={{ ...book, title: title.trim() || 'Book title', author: author.trim(), coverAlt: `Cover of ${title.trim() || 'this book'}` }}
               style={style}
               uriOverride={previewUri}
               tint={tint}
               size="compact"
-              containerStyle={{ width: 110, aspectRatio: 2 / 3 }}
+              containerStyle={{ width: 80, aspectRatio: 2 / 3 }}
             />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.editPreviewTitle} numberOfLines={3}>{title.trim() || 'Book title'}</Text>
+              <Text style={{ ...type.bodySm, color: colors.muted }} numberOfLines={2}>{author.trim() || 'Author not provided'}</Text>
+              <Text style={{ ...type.bodySm, color: colors.muted }}>Library details and cover</Text>
+            </View>
+          </View>
+          <View style={{ gap: 6 }}>
+            <Text style={styles.editLabel}>Title</Text>
+            <TextInput value={title} editable={!busy} accessibilityLabel="Book title" placeholder="Book title" placeholderTextColor={colors.muted}
+              onChangeText={value => { if (!working()) { setTitle(value); setSaveError(null); } }}
+              autoCapitalize="sentences" style={styles.metadataInput} />
+          </View>
+          <View style={{ gap: 6 }}>
+            <Text style={styles.editLabel}>Author</Text>
+            <TextInput value={author} editable={!busy} accessibilityLabel="Book author" placeholder="Author (optional)" placeholderTextColor={colors.muted}
+              onChangeText={value => { if (!working()) { setAuthor(value); setSaveError(null); } }}
+              autoCapitalize="words" style={styles.metadataInput} />
           </View>
 
+          <Text style={styles.editLabel}>Cover</Text>
           <View style={styles.coverToggle}>
             {(['image', 'typographic'] as const).map((s) => (
               <Pressable
@@ -928,7 +949,7 @@ export const CoverEditor: React.FC<{
                 autoCorrect={false}
                 style={styles.urlInput}
               />
-              <Text style={{ ...type.bodySm, color: colors.muted }}>{pickedUri ? 'The selected photo will be saved when you Apply.' : 'Leave blank to keep the current image. Remote image availability depends on its host.'}</Text>
+              <Text style={{ ...type.bodySm, color: colors.muted }}>{pickedUri ? 'The selected photo will be saved when you save changes.' : 'Leave blank to keep the current image. Remote image availability depends on its host.'}</Text>
               <Pressable onPress={choosePhoto} disabled={busy} accessibilityRole="button" accessibilityLabel="Choose cover from photos" accessibilityState={{ disabled: busy, busy: choosingPhoto }} style={styles.photoBtn}>
                 <Icon name="upload" size={18} color={colors.primary} />
                 <Text style={styles.photoText}>{choosingPhoto ? 'Choosing…' : 'Choose from photos'}</Text>
@@ -954,11 +975,18 @@ export const CoverEditor: React.FC<{
             </View>
           )}
 
-          {saveError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ ...type.bodySm, color: colors.onSurface }}>{saveError}</Text>}
-          <Pressable onPress={apply} disabled={busy} accessibilityRole="button" accessibilityLabel="Apply book cover" accessibilityState={{ disabled: busy, busy: saving }} style={styles.saveBtn}>
-            <Text style={styles.saveText}>{saving ? 'Saving…' : 'Apply'}</Text>
-          </Pressable>
         </ScrollView>
+        <View style={styles.editFooter}>
+          {saveError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ ...type.bodySm, color: colors.onSurface }}>{saveError}</Text>}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable onPress={close} disabled={busy} accessibilityRole="button" accessibilityLabel="Cancel book changes" accessibilityState={{ disabled: busy }} style={[styles.photoBtn, { flex: 1 }]}>
+              <Text style={styles.photoText}>Cancel</Text>
+            </Pressable>
+            <Pressable onPress={apply} disabled={busy} accessibilityRole="button" accessibilityLabel="Save book changes" accessibilityState={{ disabled: busy, busy: saving }} style={[styles.saveBtn, { flex: 2 }]}>
+              <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save changes'}</Text>
+            </Pressable>
+          </View>
+        </View>
     </ModalShell>
   );
 };
@@ -1234,6 +1262,11 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     borderBottomColor: colors.borderMid,
   },
   editTitle: { ...type.headlineSm, fontSize: 19, color: colors.onSurface, flex: 1, flexShrink: 1 },
+  editPreview: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  editPreviewTitle: { ...type.headlineSm, color: colors.onSurface },
+  editLabel: { ...type.labelMd, color: colors.onSurface },
+  metadataInput: { ...type.bodyMd, color: colors.onSurface, backgroundColor: colors.surfaceContainer, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 48 },
+  editFooter: { padding: 16, gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   urlInput: {
     backgroundColor: colors.surfaceContainer,
     borderRadius: 10,

@@ -74,7 +74,7 @@ def launch():
     result=adb('shell','am','start','-W','-n',PACKAGE+'/.MainActivity')
     with (OUT/'launch-timing.txt').open('ab') as f:f.write(result+b'\n')
 
-def library_record(expected_bookmark=None):
+def library_record(expected_bookmark=None, expected_title='Folio device journey'):
     # The emulator contains only the generated fixture; no account is signed in.
     dbdir=OUT/'synthetic-state';dbdir.mkdir(exist_ok=True)
     for name in ['RKStorage','RKStorage-wal','RKStorage-shm']:
@@ -86,7 +86,7 @@ def library_record(expected_bookmark=None):
         for key,value in entries:
             if key.endswith('.libraryArchive') or key.endswith(':libraryArchive'):
                 archive=json.loads(value)
-                book=next((b for b in archive.get('books',[]) if b['title']=='Folio device journey'),None)
+                book=next((b for b in archive.get('books',[]) if b['title']==expected_title),None)
                 if book:
                     if expected_bookmark:
                         saved=[item for k,v in entries if k.endswith('.bookmarks') for item in json.loads(v)]
@@ -212,6 +212,42 @@ def check_book_completion():
     launch();find('Folio Library');tap('All Books')
     (OUT/'completion-check.json').write_text(json.dumps({'passed':True,'checks':['Finished membership','Continue Reading exclusion','annual count','completion restart persistence','return to Reading persisted']},indent=2))
 
+def replace_editor_text(label, text):
+    tap(label);field=focused_field(label)
+    old=field.get('text','')
+    adb('shell','input','keyevent','KEYCODE_MOVE_END')
+    if old: adb('shell','input','keyevent',*(['KEYCODE_DEL']*len(old)))
+    field_text(label,'')
+    adb('shell','input','text',text.replace(' ','%s'));field_text(label,text)
+
+def check_book_editor():
+    original=library_record()
+    point=reveal_library_book('Folio device journey by Folio test fixture.')
+    adb('shell','input','tap',*map(str,point));time.sleep(.4)
+    tap('Edit book Folio device journey')
+    replace_editor_text('Book title','Edited Folio journey')
+    adb('shell','input','keyevent','KEYCODE_BACK')
+    replace_editor_text('Book author','Edited Folio author')
+    adb('shell','input','keyevent','KEYCODE_BACK')
+    tap('Typographic cover');tap('sage cover color');screenshot('12-edited-book-preview')
+    tap('Save book changes');find('Edited Folio journey by Edited Folio author.',contains=True)
+    adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
+    find('Edited Folio journey by Edited Folio author.',contains=True)
+    edited=library_record(expected_title='Edited Folio journey')
+    assert edited['id']==original['id'] and edited['author']=='Edited Folio author', 'Metadata edit changed book identity or lost the author'
+    assert edited['currentPage']==original['currentPage'] and edited.get('readingPosition')==original.get('readingPosition'), 'Editing metadata changed reading progress'
+    assert edited.get('documentFingerprint')==original.get('documentFingerprint'), 'Editing metadata changed the source edition'
+    assert edited.get('coverStyle')=='typographic' and edited.get('coverTint')=='sage', 'Combined cover edit did not survive restart'
+    screenshot('13-edited-book-after-restart')
+    point=reveal_library_book('Edited Folio journey by Edited Folio author.')
+    adb('shell','input','tap',*map(str,point));time.sleep(.4);tap('Edit book Edited Folio journey')
+    replace_editor_text('Book title','Folio device journey')
+    adb('shell','input','keyevent','KEYCODE_BACK')
+    replace_editor_text('Book author','Folio test fixture')
+    adb('shell','input','keyevent','KEYCODE_BACK');tap('Illustrated cover');tap('Save book changes')
+    find('Folio device journey by Folio test fixture.',contains=True)
+    (OUT/'book-editor-check.json').write_text(json.dumps({'passed':True,'checks':['title and author edit','combined cover save','process restart persistence','same book identity and reading position']},indent=2))
+
 def run():
     ensure_emulator_root()
     launch();find('Folio Library',timeout=60)
@@ -243,6 +279,7 @@ def run():
     check_library_search()
     check_free_books_controls()
     check_google_books_key()
+    check_book_editor()
     book_point=reveal_library_book('Folio device journey by Folio test fixture.')
     screenshot('02-imported-library');memory_snapshot('02-imported-library')
     adb('shell','input','tap',*map(str,book_point));time.sleep(.4)
@@ -274,7 +311,7 @@ def run():
     find('Open book details for Folio device journey by Folio test fixture')
     screenshot('09-archive-search-results')
     tap('Open book details for Folio device journey by Folio test fixture');find('Read Folio device journey')
-    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading'],'talkback':'requires phone testing','book':before['id']},indent=2))
+    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart'],'talkback':'requires phone testing','book':before['id']},indent=2))
 try:run()
 except Exception as error:
     try:
