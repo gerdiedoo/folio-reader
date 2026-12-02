@@ -7,7 +7,6 @@ function toolchain(workflow,kind='dev'){
  if(!Array.isArray(steps))return null;
  const selected=[
   steps.find(s=>s.uses?.startsWith('actions/setup-node@')),
-  steps.find(s=>s.uses?.startsWith('expo/expo-github-action@')),
   steps.find(s=>s.uses?.startsWith('actions/setup-java@')),
   steps.find(s=>s.name==='Install locked local EAS build helper'),
   ...(kind==='main'?[steps.find(s=>s.name==='Build signed main APK with the Expo production environment')]:[

@@ -88,14 +88,6 @@ jobs:
             echo '::error::The existing EXPO_TOKEN repository secret is required to use main-app signing credentials.'
             exit 1
           fi
-      - name: Set up authenticated EAS CLI
-        if: steps.reused-apk.outcome != 'success'
-        uses: expo/expo-github-action@5273c2136bd09c2a341fe3340d3e767ce5a13015 # v9.0.2
-        with:
-          eas-version: 24.13.0
-          eas-cache: false
-          packager: npm
-          token: ${{ secrets.EXPO_TOKEN }}
       - name: Set up Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -103,10 +95,13 @@ jobs:
           java-version: '17'
       - name: Install locked local EAS build helper
         if: steps.reused-apk.outcome != 'success'
-        run: npm ci --prefix scripts/eas-local-build
+        run: |
+          npm ci --prefix scripts/eas-local-build
+          echo "$GITHUB_WORKSPACE/scripts/eas-local-build/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build signed main APK with the Expo production environment
         if: steps.reused-apk.outcome != 'success'
         env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/scripts/eas-local-build/node_modules/.bin/eas-cli-local-build-plugin
           GRADLE_OPTS: -Dorg.gradle.workers.max=2
           CMAKE_BUILD_PARALLEL_LEVEL: '2'

@@ -3,7 +3,8 @@
   "private": true,
   "version": "1.0.0",
   "dependencies": {
-    "eas-cli-local-build-plugin": "24.13.0"
+    "eas-cli-local-build-plugin": "24.13.0",
+    "eas-cli": "24.13.0"
   },
   "overrides": {
     "@babel/code-frame": "7.29.7",

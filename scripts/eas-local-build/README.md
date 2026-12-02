@@ -1,7 +1,7 @@
 # Local Android build helper
 
-Both APK workflows install this isolated tool with `npm ci` and use Expo's
-`EAS_LOCAL_BUILD_PLUGIN_PATH` hook. Its version matches the pinned EAS CLI.
+Both APK workflows install the CLI and helper here with `npm ci` and use Expo's
+`EAS_LOCAL_BUILD_PLUGIN_PATH` hook. The helper and CLI versions match.
 These dependencies are build tools and do not enter the app's dependency tree.
 
 On 2 December 2026, an unpinned helper install failed because a transitive Babel
