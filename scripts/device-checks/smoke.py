@@ -11,7 +11,6 @@ import sqlite3
 import subprocess
 import sys
 import struct
-from urllib.parse import quote
 import time
 import xml.etree.ElementTree as ET
 from adb_session import ensure_emulator_root
@@ -290,25 +289,36 @@ def native_library_books():
     finally:db.close()
     raise AssertionError('Native Library archive missing')
 
-def send_epub(filename, action, cold=False, mime='application/epub+zip'):
-    uri='content://com.android.externalstorage.documents/document/'+quote('primary:Download/'+filename,safe='')
-    query=adb('shell','content','query','--uri',uri,'--projection','_display_name',check=False).decode(errors='replace')
-    contents=adb('exec-out','content','read','--uri',uri,check=False)
-    debug={'uri':uri,'query':query[:1200],'header':list(contents[:4]),'bytes':len(contents)}
-    (OUT/'incoming-intent-debug.json').write_text(json.dumps(debug,indent=2))
-    assert contents[:4]==b'PK\x03\x04', 'Synthetic provider URI was not readable: '+json.dumps(debug)
+def send_epub(filename, action, cold=False):
+    # Root/system cannot issue URI grants, and a fabricated document intent is
+    # not a user handoff. Files owns document access and grants it through its UI.
     if cold:adb('shell','am','force-stop',PACKAGE)
-    # Android intentionally refuses URI grants originating from root/system.
-    # adb stays rooted for synthetic SQLite inspection; dispatch as shell UID.
-    args=['shell','su','2000','am','start','-W','-a','android.intent.action.'+action,'-p',PACKAGE,'-d',uri,'-t',mime,'--grant-read-uri-permission']
-    if action=='SEND':args+=['--eu','android.intent.extra.STREAM',uri]
-    output=adb(*args).decode(errors='replace')
-    assert 'Status: ok' in output and 'Error:' not in output, 'Android did not resolve the EPUB receiver: '+output
-    permissions=adb('shell','dumpsys','activity','permissions',check=False).decode(errors='replace')
-    debug['dispatch']=output[:1200]
-    debug['grants']=permissions[-2600:]
-    (OUT/'incoming-intent-debug.json').write_text(json.dumps(debug,indent=2))
-    assert 'targetPkg='+PACKAGE in permissions, 'Android did not grant the synthetic file to Folio: '+json.dumps(debug)
+    adb('shell','am','start','-W','-a','android.intent.action.VIEW',
+        '-d','content://com.android.externalstorage.documents/root/primary',
+        '-t','vnd.android.document/root')
+    try:find(filename,timeout=5)
+    except AssertionError:
+        try:tap('Show roots',timeout=3)
+        except AssertionError:tap('Show navigation drawer',timeout=3)
+        tap('Downloads');find(filename,timeout=15)
+    if action=='SEND':
+        box=list(map(int,re.findall(r'\d+',find(filename).get('bounds',''))))
+        x,y=(box[0]+box[2])//2,(box[1]+box[3])//2
+        adb('shell','input','swipe',str(x),str(y),str(x),str(y),'700')
+        tap('Share',contains=True)
+    else:tap(filename)
+    app_name='Folio Dev' if PACKAGE.endswith('.dev') else 'Folio'
+    try:
+        tap(app_name,timeout=5)
+        if action=='VIEW':
+            try:tap('Just once',timeout=3)
+            except AssertionError:pass  # A single installed handler opens directly.
+    except AssertionError:pass  # Open may resolve directly without a chooser.
+    permissions=adb('shell','dumpsys','activity','permissions',check=False).decode(errors='replace').splitlines()
+    grants=[]
+    for index,line in enumerate(permissions):
+        if 'targetPkg='+PACKAGE in line:grants+=permissions[max(0,index-1):index+2]
+    (OUT/'incoming-intent-debug.json').write_text(json.dumps({'sender':'Android Files','action':action,'file':filename,'grants':grants},indent=2))
 
 def check_incoming_epubs():
     original=library_record()
@@ -321,7 +331,7 @@ def check_incoming_epubs():
     send_epub(names[0],'VIEW')
     find('Read Incoming first',timeout=60)
     first=library_record(expected_title=titles[0]);screenshot('15-incoming-warm-view')
-    send_epub(names[1],'SEND',cold=True,mime='application/octet-stream')
+    send_epub(names[1],'SEND',cold=True)
     find('Read Incoming second',timeout=60)
     second=library_record(expected_title=titles[1]);screenshot('16-incoming-cold-share')
     send_epub(names[0],'SEND')
@@ -335,7 +345,7 @@ def check_incoming_epubs():
     assert after.get('readingPosition')==original.get('readingPosition'), 'Incoming imports changed another book position'
     assert first['documentFingerprint']!=second['documentFingerprint'], 'Distinct incoming EPUB metadata was merged'
     tap('Back to Library')
-    (OUT/'incoming-check.json').write_text(json.dumps({'passed':True,'checks':['warm VIEW registration and import','cold SEND and generic MIME import','same-byte duplicate suppression','download originals retained','other book position retained']},indent=2))
+    (OUT/'incoming-check.json').write_text(json.dumps({'passed':True,'checks':['warm Files Open registration and import','cold Files Share and import','same-byte duplicate suppression','download originals retained','other book position retained']},indent=2))
 
 def reader_colors(theme, surface, selected, ink, muted):
     deadline=time.monotonic()+20;last=None
@@ -402,10 +412,10 @@ def run():
         tap('Downloads')
         tap('folio-device-journey.epub')
     find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
+    check_incoming_epubs()
+    check_reader_themes()
     check_book_completion()
     check_book_editor()
-    check_reader_themes()
-    check_incoming_epubs()
     check_library_search()
     check_free_books_controls()
     check_google_books_key()
@@ -453,7 +463,9 @@ except Exception as error:
         incoming=json.loads((OUT/'incoming-check.json').read_text()) if (OUT/'incoming-check.json').exists() else None
         themes=json.loads((OUT/'theme-check.json').read_text()) if (OUT/'theme-check.json').exists() else None
         handoff=json.loads((OUT/'incoming-intent-debug.json').read_text()) if (OUT/'incoming-intent-debug.json').exists() else None
-        message=json.dumps({'error':str(error),'completion':completion,'editor':editor,'themes':themes,'incoming':incoming,'handoff':handoff,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
+        detail=str(error)
+        if isinstance(error,subprocess.CalledProcessError):detail+=' '+(error.stderr or b'').decode(errors='replace')[-1800:]
+        message=json.dumps({'error':detail,'completion':completion,'editor':editor,'themes':themes,'incoming':incoming,'handoff':handoff,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
         print('::error title=Android reading journey failed::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
     except Exception:pass
     try:screenshot('failure')
