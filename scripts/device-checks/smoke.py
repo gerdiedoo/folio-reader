@@ -411,7 +411,12 @@ def run():
             except AssertionError:pass
         tap('Downloads')
         tap('folio-device-journey.epub')
-    find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
+    try:find('Folio device journey by Folio test fixture.',contains=True,timeout=15)
+    except AssertionError:
+        # DocumentsUI can expose a filename before the card accepts selection.
+        # Retry only while that same picker is still visible, never in Folio.
+        if not any('documentsui' in node.get('package','') for node in nodes()):raise
+        tap('folio-device-journey.epub');find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
     check_incoming_epubs()
     check_reader_themes()
     check_book_completion()
