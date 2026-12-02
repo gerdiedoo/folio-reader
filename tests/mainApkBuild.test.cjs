@@ -75,3 +75,28 @@ test('other projects, Dev client values, unreadable settings and conflicting pro
   const partial = { ...missing, EXPO_PUBLIC_SUPABASE_URL: 'https://different-main.supabase.co' };
   assert.equal(findExistingMainSettings(partial, () => ({ status: 0, stdout: 'FOLIO_MAIN_CLIENT=' + JSON.stringify({ url: `https://${KNOWN_MAIN_HOST}`, key: env.EXPO_PUBLIC_SUPABASE_KEY }) })), partial);
 });
+
+test('APK verification rejects an older version before signing checks or release upload', () => {
+  const os = require('node:os'), path = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const root = path.resolve(__dirname, '..');
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-release-version-'));
+  try {
+    const sdk = path.join(temporary, 'sdk'), tools = path.join(sdk, 'cmdline-tools/latest/bin');
+    const buildTools = path.join(sdk, 'build-tools/36.0.0');
+    fs.mkdirSync(tools, { recursive: true }); fs.mkdirSync(buildTools, { recursive: true });
+    fs.writeFileSync(path.join(tools, 'apkanalyzer'), '#!/bin/sh\ncase "$2" in\napplication-id) echo com.folio.reader;;\nversion-name) echo "$FOLIO_TEST_APK_VERSION";;\n*) exit 2;;\nesac\n', { mode: 0o755 });
+    const marker = path.join(temporary, 'signature-checked');
+    fs.writeFileSync(path.join(buildTools, 'apksigner'), '#!/bin/sh\nprintf checked > "$FOLIO_TEST_SIGNATURE_MARKER"\n', { mode: 0o755 });
+    const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/build-folio-main.yml'), 'utf8'));
+    const verify = workflow.jobs.build.steps.find(step => step.name === 'Verify main package and APK signature');
+    const output = path.join(temporary, 'outputs'); fs.writeFileSync(output, '');
+    const version = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.version;
+    const run = apkVersion => spawnSync('bash', ['-e', '-c', verify.run], { cwd: root, encoding: 'utf8', env: { ...process.env, ANDROID_HOME: sdk, RUNNER_TEMP: temporary, GITHUB_OUTPUT: output, FOLIO_TEST_APK_VERSION: apkVersion, FOLIO_TEST_SIGNATURE_MARKER: marker } });
+    const stale = run('0.0.0'); assert.notEqual(stale.status, 0); assert.match(stale.stdout, /APK version does not match/);
+    assert.equal(fs.existsSync(marker), false); assert.equal(fs.readFileSync(output, 'utf8'), '');
+    const current = run(version); assert.equal(current.status, 0, current.stderr); assert.equal(fs.existsSync(marker), true);
+    assert.equal(fs.readFileSync(output, 'utf8').trim(), `version=${version}`);
+    assert.equal(workflow.jobs['android-smoke'].steps.find(step => step.name === 'Download main APK').with.name, '${{ needs.build.outputs.apk-artifact-name }}');
+  } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+});

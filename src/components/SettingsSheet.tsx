@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import appConfig from '../../app.json';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { READER_FONTS, normalizeReaderSettings, readerTextMetrics } from '../lib/readerPreferences';
 import { INITIAL_SETTINGS } from '../data/initialData';
@@ -484,6 +485,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             <Text style={[styles.actionText, { color: '#fff' }]}>{saving ? 'Saving…' : 'Keep Changes'}</Text>
           </Pressable>
         </View>
+        {!isSheetOnly && <Text style={{ ...type.bodySm, color: colors.muted, textAlign: 'center', paddingTop: 8 }}>
+          {process.env.EXPO_PUBLIC_APP_VARIANT === 'development' ? 'Folio Dev' : 'Folio'} {appConfig.expo.version}
+        </Text>}
       </ScrollView>
     </>
   );

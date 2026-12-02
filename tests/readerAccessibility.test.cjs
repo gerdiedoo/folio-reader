@@ -129,6 +129,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     const originalRequire = loaded.require.bind(loaded);
     loaded.require = name => {
       if (Object.hasOwn(dependencies, name)) return dependencies[name];
+      if (name.endsWith('.json')) return originalRequire(name);
       if (name.endsWith('.png')) return { bundledAsset: path.resolve(path.dirname(filename), name) };
       if (name.startsWith('.')) { const target = path.resolve(path.dirname(filename), name); return load(path.relative(__dirname, target) + (fs.existsSync(target + '.ts') ? '.ts' : '.tsx')); }
       return originalRequire(name);
