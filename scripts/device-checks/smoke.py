@@ -298,12 +298,17 @@ def send_epub(filename, action, cold=False, mime='application/epub+zip'):
     (OUT/'incoming-intent-debug.json').write_text(json.dumps(debug,indent=2))
     assert contents[:4]==b'PK\x03\x04', 'Synthetic provider URI was not readable: '+json.dumps(debug)
     if cold:adb('shell','am','force-stop',PACKAGE)
-    args=['shell','am','start','-W','-a','android.intent.action.'+action,'-p',PACKAGE,'-d',uri,'-t',mime,'--grant-read-uri-permission']
+    # Android intentionally refuses URI grants originating from root/system.
+    # adb stays rooted for synthetic SQLite inspection; dispatch as shell UID.
+    args=['shell','su','2000','am','start','-W','-a','android.intent.action.'+action,'-p',PACKAGE,'-d',uri,'-t',mime,'--grant-read-uri-permission']
     if action=='SEND':args+=['--eu','android.intent.extra.STREAM',uri]
     output=adb(*args).decode(errors='replace')
     assert 'Status: ok' in output and 'Error:' not in output, 'Android did not resolve the EPUB receiver: '+output
-    debug['grants']=adb('shell','dumpsys','activity','permissions',check=False).decode(errors='replace')[-2600:]
+    permissions=adb('shell','dumpsys','activity','permissions',check=False).decode(errors='replace')
+    debug['dispatch']=output[:1200]
+    debug['grants']=permissions[-2600:]
     (OUT/'incoming-intent-debug.json').write_text(json.dumps(debug,indent=2))
+    assert 'targetPkg='+PACKAGE in permissions, 'Android did not grant the synthetic file to Folio: '+json.dumps(debug)
 
 def check_incoming_epubs():
     original=library_record()
