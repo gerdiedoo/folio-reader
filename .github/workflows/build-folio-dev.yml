@@ -75,7 +75,10 @@ jobs:
         run: |
           baseline=e41497855abbdc2c8b12a20b7570ce92a879f240
           if git fetch --no-tags --depth=1 origin "$baseline"; then
-            if [ "$(node scripts/compare-apk-inputs.cjs "$baseline")" = true ]; then echo 'eligible=true' >> "$GITHUB_OUTPUT"; fi
+            if [ "$(node scripts/compare-apk-inputs.cjs "$baseline")" = true ]; then
+              echo 'eligible=true' >> "$GITHUB_OUTPUT"
+              echo "source_sha=$baseline" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Reuse the matching signed APK when still available
         id: reused-apk
@@ -163,6 +166,7 @@ jobs:
         env:
           APK_ARTIFACT_URL: ${{ steps.apk.outputs.artifact-url }}
           APK_REUSED: ${{ steps.reused-apk.outcome == 'success' }}
+          APK_SOURCE_SHA: ${{ steps.reused-apk.outcome == 'success' && steps.matching-apk.outputs.source_sha || github.sha }}
         run: |
           node <<'JS'
           const fs = require('node:fs');
@@ -182,8 +186,8 @@ jobs:
             'The APK was built on the GitHub runner using the existing Expo signing credentials.',
             'This does not use an Expo cloud Android build slot. The artifact is kept for 7 days.',
             '',
-            `Reviewed source commit: ${process.env.GITHUB_SHA}`,
-            process.env.APK_REUSED === 'true' ? 'The signed APK was reused from run 45029834863 after verifying that all application build inputs match.' : 'The APK was compiled in this run.',
+            `Application source: ${process.env.APK_SOURCE_SHA}. Verification source: ${process.env.GITHUB_SHA}.`,
+            process.env.APK_REUSED === 'true' ? 'The signed APK was reused after verifying that all application build inputs match.' : 'The APK was compiled in this run.',
             '',
             'Use the phone checklist in docs/android-testing.md.',
             '',

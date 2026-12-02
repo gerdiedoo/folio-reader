@@ -34,7 +34,9 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
+    outputs:
+      apk-artifact-name: folio-main-apk-${{ steps.verified-apk.outputs.version }}
     env:
       EXPO_PUBLIC_APP_VARIANT: production
       EXPO_NO_DOTENV: '1'
@@ -60,7 +62,10 @@ jobs:
         run: |
           baseline=9985653496f529357e325a57977a4c8fc90c8841
           if git fetch --no-tags --depth=1 origin "$baseline"; then
-            if [ "$(node scripts/compare-apk-inputs.cjs "$baseline" main)" = true ]; then echo 'eligible=true' >> "$GITHUB_OUTPUT"; fi
+            if [ "$(node scripts/compare-apk-inputs.cjs "$baseline" main)" = true ]; then
+              echo 'eligible=true' >> "$GITHUB_OUTPUT"
+              echo "source_sha=$baseline" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Reuse the matching signed main APK when still available
         id: reused-apk
@@ -113,19 +118,27 @@ jobs:
           fi
           test -s "$RUNNER_TEMP/folio.apk"
       - name: Verify main package and APK signature
+        id: verified-apk
         run: |
           actual_package=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$RUNNER_TEMP/folio.apk")
           if [ "$actual_package" != com.folio.reader ]; then
             echo '::error::The APK does not have the main Folio package identifier.'
             exit 1
           fi
+          expected_version=$(node -p "require('./app.json').expo.version")
+          actual_version=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-name "$RUNNER_TEMP/folio.apk")
+          if [ "$actual_version" != "$expected_version" ]; then
+            echo '::error::The APK version does not match the requested Folio release.'
+            exit 1
+          fi
+          echo "version=$actual_version" >> "$GITHUB_OUTPUT"
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$build_tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/folio.apk"
       - name: Upload main Folio APK
         id: apk
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: folio-main-apk
+          name: folio-main-apk-${{ steps.verified-apk.outputs.version }}
           path: ${{ runner.temp }}/folio.apk
           if-no-files-found: error
           compression-level: 0
@@ -133,15 +146,17 @@ jobs:
       - name: Show main APK download
         env:
           APK_ARTIFACT_URL: ${{ steps.apk.outputs.artifact-url }}
-          APK_SOURCE_SHA: ${{ steps.reused-apk.outcome == 'success' && '6eb1bc3da8cda7f7efeb0796bb54cbcb80d59ae0' || github.sha }}
+          APK_SOURCE_SHA: ${{ steps.reused-apk.outcome == 'success' && steps.matching-apk.outputs.source_sha || github.sha }}
+          APK_VERSION: ${{ steps.verified-apk.outputs.version }}
         run: |
           node <<'JS'
           const fs = require('node:fs');
           const url = new URL(process.env.APK_ARTIFACT_URL);
           if (url.protocol !== 'https:' || url.hostname !== 'github.com') throw Error('Expected a GitHub artifact download.');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
-            '# Main Folio APK', '', `[Download folio-main-apk (ZIP)](${url.href})`, '',
+            `# Main Folio ${process.env.APK_VERSION} APK`, '', `[Download Folio ${process.env.APK_VERSION} (ZIP)](${url.href})`, '',
             'Extract folio.apk and install over the existing main Folio app.',
+            `After installing, confirm Folio ${process.env.APK_VERSION} at the bottom of Settings.`,
             'Keep Folio Dev installed. Do not uninstall Folio or clear its data.',
             'Android requires the same signing certificate as your installed main app. If it refuses the update, keep the installed app and report the message.', '',
             'Package: com.folio.reader. Backend: Expo production environment.',
@@ -167,7 +182,7 @@ jobs:
       - name: Download main APK
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7, Node 24
         with:
-          name: folio-main-apk
+          name: ${{ needs.build.outputs.apk-artifact-name }}
           path: ${{ runner.temp }}
       - name: Check emulator helpers
         run: python3 -m unittest discover -s scripts/device-checks -p 'test_*.py'

@@ -461,7 +461,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           accessibilityState={{ disabled: libraryStatus !== 'ready' }}
           style={styles.detailsCustomizeButton}
         >
-          <Icon name="edit" size={18} color={colors.primary} />
+          <Icon name="edit" size={14} color={colors.primary} />
           <Text style={styles.detailsCustomizeText}>Edit book</Text>
         </Pressable>
         <Pressable onPress={() => { if (libraryStatus === 'ready') setRemovingBook(selectedBook); }} disabled={libraryStatus !== 'ready'} accessibilityRole="button" accessibilityLabel={`Manage removal of ${selectedBook.title}`} style={styles.removeBtn}>
@@ -525,8 +525,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <Pressable onPress={() => { if (libraryStatus === 'ready') setEditing(b); }} disabled={libraryStatus !== 'ready'}
                   accessibilityRole="button" accessibilityLabel={`Edit book ${b.title}`} accessibilityState={{ disabled: libraryStatus !== 'ready' }}
                   style={viewMode === 'grid' ? styles.shelfEditTarget : styles.editBookAction}>
-                  <View pointerEvents="none" style={viewMode === 'grid' ? styles.shelfEditFace : undefined}>
-                    <Icon name="edit" size={20} color={viewMode === 'grid' ? '#605e5a' : colors.primary} />
+                  <View pointerEvents="none" style={[styles.shelfEditFace, viewMode === 'list' && { backgroundColor: colors.surfaceContainer }]}>
+                    <Icon name="edit" size={16} color={viewMode === 'grid' ? '#605e5a' : colors.muted} />
                   </View>
                 </Pressable>
               </View>}
@@ -1013,7 +1013,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
   librarySearchInput: { ...type.bodyMd, flex: 1, color: colors.onSurface, minHeight: 48, paddingVertical: 8 },
   smallAction: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   resultCount: { ...type.bodySm, color: colors.muted },
-  editBookAction: { position: 'absolute', right: 6, top: 6, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border },
+  editBookAction: { position: 'absolute', right: 6, top: 6, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   readingToday: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
   readingTodayStacked: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
   readingStats: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 10, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.borderSoft },
@@ -1173,15 +1173,16 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
   detailsValue: { ...type.labelMd, color: colors.onSurface, flexShrink: 1, textAlign: 'right' },
   detailsAnnotation: { ...type.bodyMd, color: colors.onSurfaceVariant, lineHeight: 23 },
   detailsCustomizeButton: {
+    alignSelf: 'flex-end',
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: colors.surfaceContainer,
+    gap: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
-  detailsCustomizeText: { ...type.labelMd, color: colors.primary },
+  detailsCustomizeText: { ...type.labelSm, color: colors.primary },
   detailsReadButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1209,7 +1210,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, rowGap: 26 },
   coverActions: { position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: 2 / 3, zIndex: 1 },
   shelfEditTarget: { position: 'absolute', right: 4, bottom: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  shelfEditFace: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
+  shelfEditFace: { width: 28, height: 28, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
   shelfTitle: { ...shelfStyles.title, color: colors.onSurface },
   shelfAuthor: { ...shelfStyles.author, color: colors.muted },
   list: { gap: 12 },
