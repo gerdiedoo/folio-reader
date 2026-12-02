@@ -27,9 +27,9 @@ import { HIGHLIGHT_COLORS, highlightTextStyle } from '../lib/highlights';
 import { findBookmarkPage } from '../lib/bookmarks';
 import { BookmarkSheet } from './BookmarkSheet';
 import { BookSearchSheet } from './BookSearchSheet';
-import { useAppTheme } from '../AppTheme';
+import { useAppTheme, type AppPalette } from '../AppTheme';
 import { BOOK_PAGES } from '../data/initialData';
-import { colors, F, readerFontFamily, readerPaper, type } from '../theme';
+import { colors as defaultColors, F, readerFontFamily, readerPaper, type } from '../theme';
 import {
   Book,
   InlineRun,
@@ -327,6 +327,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   bottomSpace,
   playbackBlocked,
 }) => {
+  const colors = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const pages = useMemo<BookContentPage[]>(
     () => customPages ?? (currentBook ? BOOK_PAGES[currentBook.id] : undefined) ?? [],
     [customPages, currentBook?.id]
@@ -338,7 +340,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const flowMode: ReadingFlowMode = settings.readingFlowMode || 'continuous';
   const paper = readerPaper[settings.theme];
   const isDark = settings.theme === 'charcoal';
-  const accent = isDark ? colors.primaryFixedDim : colors.primary;
+  const accent = colors.primary;
 
   const [pageIndex, setPageIndex] = useState(getSavedPageIndex);
   const pageIndexRef = useRef(pageIndex);
@@ -1004,10 +1006,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   accessibilityLabel={`${o.label} reading mode`}
                   disabled={settingsStatus !== 'ready'}
                   accessibilityState={{ selected: active, ...(settingsStatus !== 'ready' ? { disabled: true } : {}) }}
-                  style={[styles.flowBtn, active && { backgroundColor: colors.primary }]}
+                  style={[styles.flowBtn, active && { backgroundColor: colors.primaryContainer }]}
                 >
-                  <Icon name={o.icon} size={15} color={active ? '#fff' : colors.muted} />
-                  <Text style={[styles.flowText, { color: active ? '#fff' : colors.muted }]}>{o.label}</Text>
+                  <Icon name={o.icon} size={15} color={active ? colors.onPrimaryContainer : colors.muted} />
+                  <Text style={[styles.flowText, { color: active ? colors.onPrimaryContainer : colors.muted }]}>{o.label}</Text>
                 </Pressable>
               );
             })}
@@ -1441,7 +1443,7 @@ const HudButton: React.FC<{
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Pick<AppPalette, 'onSurface' | 'muted' | 'surfaceContainer' | 'surfaceLow' | 'border' | 'surface' | 'borderMid'>) => StyleSheet.create({
   root: { flex: 1 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },
   emptyTitle: { ...type.headlineSm, color: colors.onSurface, textAlign: 'center' },
@@ -1540,3 +1542,6 @@ const styles = StyleSheet.create({
   paceRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   footerText: { ...type.bodySm, color: colors.muted },
 });
+
+// Source blocks use layout-only styles; their ink/accent come from the reader.
+const styles = createStyles(defaultColors);

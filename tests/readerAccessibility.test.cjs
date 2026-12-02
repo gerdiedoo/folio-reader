@@ -65,7 +65,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
     PanResponder: { create: handlers => ({ panHandlers: handlers }) },
     FlatList: 'FlatList', SectionList: 'SectionList', TextInput: 'TextInput', ActivityIndicator: 'ActivityIndicator',
-    Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android' },
+    Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android', select: options => options[native.Platform.OS] ?? options.default },
     StyleSheet: { create: styles => styles, hairlineWidth: 1 },
     Easing: { linear: x => x },
     Animated: {
@@ -103,6 +103,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' }, performAndroidHapticsAsync: async () => {}, impactAsync: async () => {} },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '../lib/useBookDownloads': { useBookDownloads: () => undefined },
+    '../lib/useIncomingEpub': { useIncomingEpub: () => null },
     '../AppTheme': { useAppTheme: () => palette },
     '../../AppTheme': { useAppTheme: () => palette },
     '../MotionPreferences': { useReducedMotion: () => reducedMotion },
@@ -1482,7 +1483,7 @@ test('Return to pages immediately pauses Line while the reading-mode save is pen
   h.unmount();
 });
 
-function scrollingReader(extra = {}) {
+function scrollingReader(extra = {}, moduleMocks = {}) {
   const h = harness({ runEffects: true, moduleMocks: {
     'expo-clipboard': { setStringAsync: async () => {} },
     './BookmarkSheet': { BookmarkSheet: 'BookmarkSheet' },
@@ -1491,6 +1492,7 @@ function scrollingReader(extra = {}) {
     './ReaderNavigator': { ChapterSheet: 'ChapterSheet', ScrubBar: 'ScrubBar' },
     './SingleLineReader': { SingleLineReader: 'SingleLineReader' },
     './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
+    ...moduleMocks,
   } });
   const { ReaderView } = h.load('../src/components/ReaderView.tsx');
   const { INITIAL_SETTINGS } = h.load('../src/data/initialData.ts');
@@ -3268,4 +3270,64 @@ test('book editor rejects an empty title before saving, and cancelling never sub
   await labelled(f.root(), 'Save book changes').onPress(); const root = f.render();
   assert.equal(saved, 0); assert.match(elements(root).find(node => node.props?.accessibilityRole === 'alert').props.children, /Enter a title/);
   labelled(root, 'Cancel book changes').onPress(); assert.equal(closed, 1); assert.equal(saved, 0); f.h.unmount();
+});
+
+
+function flatStyle(value) { return Object.assign({}, ...(Array.isArray(value) ? value.flat(Infinity).filter(Boolean) : [value || {}])); }
+
+test('reader chrome follows live paper-theme changes including mode row, labels, drawers and footer', () => {
+  const seed = harness(), { createPalette } = seed.load('../src/AppTheme.tsx');
+  let palette = createPalette('parchment');
+  const f = scrollingReader({}, { '../AppTheme': { useAppTheme: () => palette } });
+  for (const theme of ['parchment','sepia','white','charcoal','parchment']) {
+    palette = createPalette(theme); f.change({ settings: { ...f.props().settings, theme } });
+    const root = f.root(), button = labelled(root, 'Scroll reading mode');
+    const row = elements(root).find(node => node.type === 'View' && Array.isArray(node.props?.children) && node.props.children.some(child => child?.props?.accessibilityLabel === 'Scroll reading mode'));
+    assert.equal(flatStyle(row.props.style).backgroundColor, palette.surfaceContainer);
+    assert.equal(flatStyle(button.style).backgroundColor, palette.primaryContainer);
+    assert.ok(elements(button.children).filter(node => node.type === 'Text').every(node => flatStyle(node.props.style).color === palette.onPrimaryContainer));
+    const title = elements(root).find(node => node.type === 'Text' && node.props.children === 'Read me');
+    assert.equal(flatStyle(title.props.style).color, palette.onSurface);
+    const footer = elements(root).find(node => node.type === 'Text' && Array.isArray(node.props.children) && node.props.children.includes('Loc '));
+    assert.ok(footer); assert.equal(flatStyle(footer.props.style).color, palette.muted);
+  }
+  f.h.unmount(); seed.unmount();
+});
+
+test('header mark has no fixed white tile and cover UI badges use each active palette', () => {
+  const seed = harness(), { createPalette } = seed.load('../src/AppTheme.tsx');
+  let palette = createPalette('parchment');
+  const h = harness({ moduleMocks: { '../AppTheme': { useAppTheme: () => palette }, 'expo-linear-gradient': { LinearGradient: 'LinearGradient' } } });
+  const { Header } = h.load('../src/components/Header.tsx');
+  const { BookCover } = h.load('../src/components/BookCover.tsx');
+  for (const theme of ['parchment','white','sepia','charcoal']) {
+    palette = createPalette(theme);
+    const header = h.render(Header, { activeTab:'library', onTabChange(){},onOpenSearch(){},onOpenProfile(){} });
+    const mark = elements(header).find(node => node.props?.testID === 'folio-header-mark');
+    assert.equal(flatStyle(mark.props.style).backgroundColor, 'transparent'); assert.equal(flatStyle(mark.props.style).tintColor, palette.onSurface);
+    // Separate hook scope for the independently mounted cover component.
+    const coverHarness = harness({ moduleMocks: { '../AppTheme': { useAppTheme: () => palette }, 'expo-linear-gradient': { LinearGradient:'LinearGradient' } } });
+    const Cover = coverHarness.load('../src/components/BookCover.tsx').BookCover;
+    const cover = coverHarness.render(Cover, { book:{title:'Book',author:'Writer',coverUrl:'',coverAlt:'Cover'}, style:'image', inLibrary:true, badge:{kind:'percent',value:32} });
+    const owned = elements(cover).find(node => node.props?.accessibilityLabel === 'In your library');
+    assert.equal(flatStyle(owned.props.style).backgroundColor, palette.surface);
+    const badge = elements(cover).find(node => node.type === 'View' && elements(node.props.children).some(child => child.type === 'Text' && child.props.children?.includes?.('%')));
+    assert.ok(elements(cover).some(node => node.type === 'Text' && flatStyle(node.props.style).color === palette.onSurface));
+    coverHarness.unmount();
+  }
+  h.unmount(); seed.unmount();
+});
+
+test('external catalog action opens the book query once and reports browser launch failures without changing Library', async () => {
+  let resolve, calls = [], closed = false;
+  const h = harness({ runEffects:true });
+  h.native.Linking = { openURL: url => { calls.push(url); return new Promise((yes,no) => { resolve = no; }); } };
+  const { ExternalBookSearch } = h.load('../src/components/ExternalBookSearch.tsx');
+  const props = { book:{ title:'Sea & Stars',author:'A Writer' } };
+  let root = h.render(ExternalBookSearch, props);
+  labelled(root, 'Search Anna’s Archive for Sea & Stars').onPress(); labelled(root, 'Search Anna’s Archive for Sea & Stars').onPress();
+  assert.equal(calls.length,1); assert.equal(new URL(calls[0]).searchParams.get('q'),'Sea & Stars A Writer');
+  resolve(Error('No browser')); await flushJobs(); root = h.render(ExternalBookSearch,props);
+  assert.match(elements(root).find(node => node.props?.accessibilityRole==='alert').props.children,/browser could not be opened/);
+  h.unmount();
 });

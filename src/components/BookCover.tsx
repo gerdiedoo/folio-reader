@@ -1,8 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { colors, F, type } from '../theme';
+import { F, type } from '../theme';
 import { Book, CoverTint } from '../types';
+import { useAppTheme, type AppPalette } from '../AppTheme';
 import { normalizeCoverTint } from '../lib/bookCover';
 import { Icon } from './ui/Icon';
 import { CoverIllustration } from './CoverIllustration';
@@ -56,6 +57,8 @@ export const BookCover: React.FC<BookCoverProps> = ({
   onEdit,
   containerStyle,
 }) => {
+  const colors = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const uri = uriOverride ?? book.coverUrl;
   const [failedUri, setFailedUri] = useState<string | null>(null);
 
@@ -127,7 +130,7 @@ export const BookCover: React.FC<BookCoverProps> = ({
             <Text style={[styles.badgeText, { color: '#ffe2c2' }]}>Read</Text>
           </View>
         ) : (
-          <View style={[styles.badge, library && styles.libraryBadge, { backgroundColor: 'rgba(253,249,242,0.94)' }]}>
+          <View style={[styles.badge, library && styles.libraryBadge, { backgroundColor: colors.surface }]}>
             <Text style={[styles.badgeText, library && styles.libraryBadgeText, { color: colors.onSurface }]}>{badge.value}%</Text>
           </View>
         )
@@ -148,7 +151,7 @@ export const BookCover: React.FC<BookCoverProps> = ({
   return library ? <View style={[styles.libraryCover, containerStyle]}>{cover}</View> : cover;
 };
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppPalette) => StyleSheet.create({
   cover: {
     borderRadius: 8,
     overflow: 'hidden',
@@ -169,7 +172,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
   },
   libraryArtwork: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: 8, elevation: 0, shadowOpacity: 0 },
-  libraryOwnership: { position: 'absolute', left: 6, top: 6, width: 26, height: 26, borderRadius: 6, backgroundColor: 'rgba(253,249,242,0.96)', alignItems: 'center', justifyContent: 'center', zIndex: 20 },
+  libraryOwnership: { position: 'absolute', left: 6, top: 6, width: 26, height: 26, borderRadius: 6, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', zIndex: 20 },
   libraryBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
   libraryBadgeText: { fontFamily: F.sansSemi, fontSize: 11, lineHeight: 14, letterSpacing: 0.1 },
   image: { width: '100%', height: '100%' },
@@ -214,7 +217,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: colors.surfaceContainer,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 20,

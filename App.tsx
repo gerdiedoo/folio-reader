@@ -910,6 +910,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             globalCoverStyle={settings.defaultCoverStyle || 'image'}
             onOpenBook={handleOpenBook}
             onAddEpubBook={handleAddEpubBook}
+            onIncomingBookSaved={id => { if (activeTab === 'library') setBookDetailsId(id); }}
+            incomingPaused={isProfileOpen || isSearchOpen || dictionaryState.isOpen || libraryBookmarksOpen || syncReviewOpen || !!upgradeDraft}
             onSetBookFinished={handleSetBookFinished}
             onPrepareReadingCopy={handlePrepareReadingCopy}
             onRestoreImportedProgress={handleRestoreImportedProgress}

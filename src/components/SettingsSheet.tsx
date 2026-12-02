@@ -274,7 +274,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                           <View
                             style={[
                               styles.seg,
-                              { backgroundColor: isPast ? 'rgba(137,52,20,0.4)' : colors.secondaryFixedDim },
+                              { backgroundColor: isPast ? colors.primary : colors.secondaryFixedDim },
                             ]}
                           />
                         )}
@@ -387,7 +387,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 value={local.displayReadingPace}
                 onValueChange={(v) => update({ displayReadingPace: v })}
                 trackColor={{ false: colors.secondaryFixedDim, true: colors.primary }}
-                thumbColor="#fff"
+                thumbColor={colors.onPrimaryContainer}
               />
             </View>
 

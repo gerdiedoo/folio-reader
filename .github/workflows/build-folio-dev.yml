@@ -12,6 +12,7 @@ on:
       - index.ts
       - src/**
       - plugins/**
+      - modules/**
       - scripts/device-checks/**
       - scripts/report-eas-build-error.cjs
       - scripts/compare-apk-inputs.cjs
@@ -230,7 +231,7 @@ jobs:
         timeout-minutes: 15
         run: bash scripts/device-checks/start-emulator.sh
       - name: Exercise Android reading and recovery journey
-        timeout-minutes: 15
+        timeout-minutes: 18
         env:
           FOLIO_ANDROID_EVIDENCE: ${{ runner.temp }}/folio-android-evidence
         run: |

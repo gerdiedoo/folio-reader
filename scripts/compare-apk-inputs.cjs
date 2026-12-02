@@ -1,7 +1,7 @@
 const {execFileSync}=require('node:child_process');
 const fs=require('node:fs');
 const yaml=require('yaml');
-const BUILD_INPUTS=['App.tsx','index.ts','app.json','app.config.js','eas.json','package.json','package-lock.json','yarn.lock','pnpm-lock.yaml','tsconfig.json','babel.config.js','metro.config.js','react-native.config.js','.easignore','.gitignore','.npmrc','src','assets','plugins','patches','android','ios'];
+const BUILD_INPUTS=['App.tsx','index.ts','app.json','app.config.js','eas.json','package.json','package-lock.json','yarn.lock','pnpm-lock.yaml','tsconfig.json','babel.config.js','metro.config.js','react-native.config.js','.easignore','.gitignore','.npmrc','src','assets','plugins','modules','patches','android','ios'];
 function toolchain(workflow,kind='dev'){
  const steps=workflow.jobs?.build?.steps;
  if(!Array.isArray(steps))return null;

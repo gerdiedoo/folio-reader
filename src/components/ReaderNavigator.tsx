@@ -203,7 +203,7 @@ const createStyles = (p: AppPalette) =>
       borderRadius: 8,
       backgroundColor: p.primary,
       borderWidth: 2,
-      borderColor: '#fff',
+      borderColor: p.surface,
       top: 16,
     },
     thumbActive: { width: 22, height: 22, borderRadius: 11, top: 13, elevation: 4 },

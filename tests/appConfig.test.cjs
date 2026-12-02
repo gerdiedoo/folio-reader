@@ -34,7 +34,7 @@ function config(env) {
 }
 
 test('default and production identities remain unchanged', () => {
-  const expected = { ...base, plugins: [...base.plugins, './plugins/withReaderStorage'] };
+  const expected = { ...base, plugins: [...base.plugins, './plugins/withReaderStorage', './plugins/withIncomingEpub'] };
   assert.deepEqual(config({}), expected);
   assert.deepEqual(config({ EXPO_PUBLIC_APP_VARIANT: 'production' }), expected);
 });

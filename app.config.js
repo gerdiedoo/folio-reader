@@ -4,7 +4,7 @@ module.exports = ({ config }) => {
   if (variant && !['development', 'production'].includes(variant)) {
     throw new Error('EXPO_PUBLIC_APP_VARIANT must be development or production.');
   }
-  config = { ...config, plugins: [...(config.plugins || []), './plugins/withReaderStorage'] };
+  config = { ...config, plugins: [...(config.plugins || []), './plugins/withReaderStorage', './plugins/withIncomingEpub'] };
   if (variant !== 'development') {
     if (['production', 'preview', 'main-apk'].includes(process.env.EAS_BUILD_PROFILE)) {
       if (!process.env.EXPO_PUBLIC_SUPABASE_URL || !process.env.EXPO_PUBLIC_SUPABASE_KEY) {
