@@ -31,11 +31,12 @@ def nodes():
     (OUT/'last-window.xml').write_bytes(raw)
     return list(ET.fromstring(raw).iter('node'))
 
-def find(label,timeout=25,contains=False):
+def find(label,timeout=25,contains=False,editor=False):
     until=time.monotonic()+timeout
     while time.monotonic()<until:
         try:
             for node in nodes():
+                if editor and not node.get('class','').endswith('EditText'):continue
                 values=[node.get('content-desc',''),node.get('text','')]
                 if any(label in v if contains else label==v for v in values) and node.get('enabled')!='false':
                     return node
@@ -104,7 +105,7 @@ def focused_field(label,timeout=20):
     # keyboard to serve this app twice before sending the first text event.
     deadline=time.monotonic()+timeout;stable=0;ready=False
     while time.monotonic()<deadline:
-        node=find(label,timeout=3)
+        node=find(label,timeout=3,editor=True)
         ready=keyboard_ready(adb('shell','dumpsys','input_method').decode(errors='replace'),PACKAGE)
         if node.get('focused')=='true' and node.get('package')==PACKAGE and ready:
             stable+=1
@@ -112,7 +113,7 @@ def focused_field(label,timeout=20):
                 # Exercise Android's keyboard event path without changing text,
                 # then confirm the editor retained focus before sending characters.
                 adb('shell','input','keyevent','KEYCODE_MOVE_END')
-                current=find(label,timeout=3)
+                current=find(label,timeout=3,editor=True)
                 if current.get('focused')=='true' and current.get('text')==node.get('text'):
                     return current
                 stable=0
@@ -126,7 +127,7 @@ def field_text(label, expected, timeout=15):
     deadline=time.monotonic()+timeout;last=None
     while time.monotonic()<deadline:
         try:
-            last=find(label,timeout=3)
+            last=find(label,timeout=3,editor=True)
             if last.get('text')==expected:return last
         except (AssertionError,subprocess.SubprocessError,ET.ParseError):pass
         time.sleep(.3)
@@ -143,7 +144,7 @@ def type_text(label, text, existing='', masked=False):
     # Observe the first character before continuing; a dropped first event fails.
     # Wait for a prior Clear/delete to reach the native editor. Its accessible
     # text is the hint while empty; typing before that commit can erase new text.
-    node=find(label)
+    node=find(label,editor=True)
     field_text(label,existing or node.get('hint',''))
     for index,char in enumerate(text):
         adb('shell','input','text','%s' if char==' ' else char)
@@ -229,7 +230,7 @@ def check_book_completion():
     (OUT/'completion-check.json').write_text(json.dumps({'passed':True,'checks':['Finished membership','Continue Reading exclusion','annual count','completion restart persistence','return to Reading persisted']},indent=2))
 
 def replace_editor_text(label, text):
-    tap(label);field=focused_field(label)
+    tap_node(find(label,editor=True));field=focused_field(label)
     old=field.get('text','')
     adb('shell','input','keyevent','KEYCODE_MOVE_END')
     if old: adb('shell','input','keyevent',*(['KEYCODE_DEL']*len(old)))
