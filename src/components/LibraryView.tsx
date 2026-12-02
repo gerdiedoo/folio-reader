@@ -902,13 +902,13 @@ export const CoverEditor: React.FC<{
             <Text style={styles.editLabel}>Title</Text>
             <TextInput value={title} editable={!busy} accessibilityLabel="Book title" placeholder="Book title" placeholderTextColor={colors.muted}
               onChangeText={value => { if (!working()) { setTitle(value); setSaveError(null); } }}
-              autoCapitalize="sentences" style={styles.metadataInput} />
+              autoCapitalize="none" autoCorrect={false} spellCheck={false} style={styles.metadataInput} />
           </View>
           <View style={{ gap: 6 }}>
             <Text style={styles.editLabel}>Author</Text>
             <TextInput value={author} editable={!busy} accessibilityLabel="Book author" placeholder="Author (optional)" placeholderTextColor={colors.muted}
               onChangeText={value => { if (!working()) { setAuthor(value); setSaveError(null); } }}
-              autoCapitalize="words" style={styles.metadataInput} />
+              autoCapitalize="none" autoCorrect={false} spellCheck={false} style={styles.metadataInput} />
           </View>
 
           <Text style={styles.editLabel}>Cover</Text>
