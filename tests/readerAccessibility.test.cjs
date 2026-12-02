@@ -1770,7 +1770,7 @@ function coverEditorHarness({ onSave = async () => ({ saved: true, message: 'Sav
     './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
   const { CoverEditor } = h.load('../src/components/LibraryView.tsx');
-  const props = { book: { id: 'book', title: 'A book', coverUrl: 'https://example.com/old.jpg', ...book }, globalStyle: 'image', onSave, onClose,
+  const props = { book: { id: 'book', title: 'A book', author: 'An author', coverUrl: 'https://example.com/old.jpg', ...book }, globalStyle: 'image', onSave, onClose,
     onRemove: async () => assert.fail('Unexpected removal') };
   let root;
   const render = () => { root = h.render(CoverEditor, props); return root; };
@@ -1782,16 +1782,16 @@ test('Apply cover waits for confirmation, saves selected cloth color, and retain
   const f = coverEditorHarness({ onSave: value => { draft = value; calls++; return new Promise(done => { resolve = done; }); }, onClose: () => { closed++; } });
   labelled(f.root(), 'Typographic cover').onPress(); f.render();
   labelled(f.root(), 'slate cover color').onPress(); f.render();
-  const pending = labelled(f.root(), 'Apply book cover').onPress();
-  labelled(f.root(), 'Apply book cover').onPress(); let root = f.render();
-  assert.deepEqual(draft, { style: 'typographic', tint: 'slate', image: { kind: 'keep' } }); assert.equal(calls, 1);
-  assert.deepEqual(labelled(root, 'Apply book cover').accessibilityState, { disabled: true, busy: true });
+  const pending = labelled(f.root(), 'Save book changes').onPress();
+  labelled(f.root(), 'Save book changes').onPress(); let root = f.render();
+  assert.deepEqual(draft, { style: 'typographic', tint: 'slate', image: { kind: 'keep' }, metadata: { title: 'A book', author: 'An author' } }); assert.equal(calls, 1);
+  assert.deepEqual(labelled(root, 'Save book changes').accessibilityState, { disabled: true, busy: true });
   assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'Remove book'), false); assert.equal(labelled(root, 'Close book editor').disabled, true);
   root.props.onClose(); labelled(root, 'Close book editor').onPress(); assert.equal(closed, 0);
   resolve({ saved: false, message: 'Cover could not be saved. Your draft is still here.' }); await pending; root = f.render();
   assert.equal(closed, 0); assert.equal(labelled(root, 'slate cover color').accessibilityState.selected, true);
   assert.ok(elements(root).some(node => node.props?.children === 'Cover could not be saved. Your draft is still here.'));
-  const retry = labelled(root, 'Apply book cover').onPress(); resolve({ saved: true, message: 'Saved on this device' }); await retry;
+  const retry = labelled(root, 'Save book changes').onPress(); resolve({ saved: true, message: 'Saved on this device' }); await retry;
   assert.equal(closed, 1); f.h.unmount();
 });
 
@@ -1799,11 +1799,11 @@ test('invalid cover URLs cannot be applied, and saving freezes the URL draft unt
   let resolve, calls = 0, draft;
   const f = coverEditorHarness({ onSave: value => { calls++; draft = value; return new Promise(done => { resolve = done; }); } });
   labelled(f.root(), 'Cover image URL').onChangeText('file:///private/photo.jpg'); f.render();
-  await labelled(f.root(), 'Apply book cover').onPress(); let root = f.render();
+  await labelled(f.root(), 'Save book changes').onPress(); let root = f.render();
   assert.equal(calls, 0); assert.equal(labelled(root, 'Cover image URL').value, 'file:///private/photo.jpg');
   assert.match(elements(root).find(node => node.props?.accessibilityRole === 'alert').props.children, /valid public HTTP or HTTPS/);
   labelled(root, 'Cover image URL').onChangeText(' HTTPS://example.com/new.jpg '); f.render();
-  const pending = labelled(f.root(), 'Apply book cover').onPress(); root = f.render();
+  const pending = labelled(f.root(), 'Save book changes').onPress(); root = f.render();
   assert.equal(labelled(root, 'Cover image URL').editable, false);
   labelled(root, 'Cover image URL').onChangeText('https://example.com/stale.jpg'); f.render();
   assert.deepEqual(draft.image, { kind: 'url', url: 'https://example.com/new.jpg' });
@@ -1819,12 +1819,12 @@ test('choosing a photo remains a draft until Apply and duplicate picker requests
   }, onSave: async value => { saves++; draft = value; return { saved: false, message: 'Copy failed; draft retained' }; }, onClose: () => { closed++; } });
   const choosing = labelled(f.root(), 'Choose cover from photos').onPress();
   labelled(f.root(), 'Choose cover from photos').onPress(); await flushJobs(); let root = f.render();
-  assert.equal(launches, 1); assert.equal(labelled(root, 'Apply book cover').disabled, true);
+  assert.equal(launches, 1); assert.equal(labelled(root, 'Save book changes').disabled, true);
   root.props.onClose(); assert.equal(closed, 0);
   resolvePicker({ canceled: false, assets: [{ uri: 'file:///picker/photo.jpg' }] }); await choosing; root = f.render();
   assert.equal(saves, 0); assert.equal(labelled(root, 'Cover image URL').value, '');
   assert.equal(elements(root).find(node => node.type === 'BookCover').props.uriOverride, 'file:///picker/photo.jpg');
-  await labelled(root, 'Apply book cover').onPress(); root = f.render();
+  await labelled(root, 'Save book changes').onPress(); root = f.render();
   assert.equal(saves, 1); assert.deepEqual(draft.image, { kind: 'photo', uri: 'file:///picker/photo.jpg' });
   assert.equal(closed, 0); assert.equal(elements(root).find(node => node.type === 'BookCover').props.uriOverride, 'file:///picker/photo.jpg');
   root.props.onClose(); assert.equal(closed, 1); f.h.unmount();
@@ -1840,7 +1840,7 @@ test('photo permission denial, cancellation and SDK errors keep the existing dra
     labelled(f.root(), 'Cover image URL').onChangeText('https://example.com/draft.jpg'); f.render();
     await labelled(f.root(), 'Choose cover from photos').onPress(); const root = f.render();
     assert.equal(labelled(root, 'Cover image URL').value, 'https://example.com/draft.jpg');
-    assert.equal(labelled(root, 'Apply book cover').disabled, false);
+    assert.equal(labelled(root, 'Save book changes').disabled, false);
     if (scenario !== 'cancelled') assert.ok(elements(root).some(node => node.props?.accessibilityRole === 'alert'));
     f.h.unmount();
   }
@@ -1849,7 +1849,7 @@ test('photo permission denial, cancellation and SDK errors keep the existing dra
 test('a late cover save or picker result cannot close/update an unmounted editor', async () => {
   let resolve, closed = false;
   const f = coverEditorHarness({ onSave: () => new Promise(done => { resolve = done; }), onClose: () => { closed = true; } });
-  const pending = labelled(f.root(), 'Apply book cover').onPress(); f.h.unmount(); const writes = f.h.stateWrites();
+  const pending = labelled(f.root(), 'Save book changes').onPress(); f.h.unmount(); const writes = f.h.stateWrites();
   resolve({ saved: true, message: 'Saved' }); await pending;
   assert.equal(closed, false); assert.equal(f.h.stateWrites(), writes);
   let chosen;
@@ -1879,8 +1879,8 @@ test('actual library covers render saved cloth colors, reject invalid legacy col
 test('an unexpected cover callback error keeps the draft open without claiming a confirmed save', async () => {
   let closed = false;
   const f = coverEditorHarness({ onSave: async () => { throw Error('Unexpected failure'); }, onClose: () => { closed = true; } });
-  await labelled(f.root(), 'Apply book cover').onPress(); const root = f.render();
-  assert.equal(closed, false); assert.equal(labelled(root, 'Apply book cover').disabled, false);
+  await labelled(f.root(), 'Save book changes').onPress(); const root = f.render();
+  assert.equal(closed, false); assert.equal(labelled(root, 'Save book changes').disabled, false);
   assert.match(elements(root).find(node => node.props?.accessibilityRole === 'alert').props.children, /could not be confirmed.*draft is still here/);
   f.h.unmount();
 });
@@ -1922,7 +1922,7 @@ test('holding a Library book enters selection with one native haptic, and furthe
   assert.deepEqual(f.hapticCalls, ['long-press']); assert.deepEqual(f.selected, []);
   assert.equal(selectionRows(root).find(node => node.props.accessibilityLabel.startsWith('Amber by')).props.accessibilityState.checked, true);
   assert.equal(elements(root).some(node => node.type === f.CoverEditor), false);
-  assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'Customize cover for Amber'), false);
+  assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'Edit book Amber'), false);
   selectionRows(root).find(node => node.props.accessibilityLabel.startsWith('Brook by')).props.onPress(); root = f.render();
   assert.ok(labelled(root, 'Remove 2 selected books'));
   selectionRows(root).find(node => node.props.accessibilityLabel.startsWith('Cloud by')).props.onLongPress(); root = f.render();
@@ -2108,7 +2108,7 @@ test('book details and Android back retain Library search; cover edit is a separ
   f.props.selectedBookId = null; root = f.render();
   assert.equal(labelled(root, 'Search Library by title or author').value, 'amber');
   assert.equal(f.h.hardwareBack(), false);
-  labelled(root, 'Customize cover for Amber').onPress(); root = f.render();
+  labelled(root, 'Edit book Amber').onPress(); root = f.render();
   assert.ok(elements(root).some(node => node.type === f.CoverEditor && node.props.book.id === 'Amber'));
   assert.deepEqual(f.selected, ['Amber', null]); f.h.unmount();
 });
@@ -3241,4 +3241,30 @@ test('a hidden Library renders no shelf and cannot intercept the reader Back act
  const f=libraryHarness({selectedBookId:'Amber'});f.render();assert.equal(f.h.hardwareBack(),true);
  f.props.visible=false;const hidden=f.render();assert.equal(hidden,null);assert.equal(f.h.hardwareBack(),false);
  f.props.visible=true;const shown=f.render();assert.ok(labelled(shown,'Read Amber'));f.h.unmount();
+});
+
+
+test('book editor previews metadata, preserves drafts on failure, and freezes all fields while saving', async () => {
+  let resolve, submitted, closed = 0;
+  const f = coverEditorHarness({ onSave: draft => { submitted = draft; return new Promise(done => { resolve = done; }); }, onClose: () => closed++ });
+  labelled(f.root(), 'Book title').onChangeText('  A revised title  '); f.render();
+  labelled(f.root(), 'Book author').onChangeText('New Author'); let root = f.render();
+  const preview = elements(root).find(node => node.type === 'BookCover');
+  assert.equal(preview.props.book.title, 'A revised title'); assert.equal(preview.props.book.author, 'New Author');
+  const saving = labelled(root, 'Save book changes').onPress(); root = f.render();
+  assert.equal(labelled(root, 'Book title').editable, false); assert.equal(labelled(root, 'Book author').editable, false);
+  labelled(root, 'Book title').onChangeText('Lost update'); labelled(root, 'Cancel book changes').onPress();
+  assert.deepEqual(submitted.metadata, { title: 'A revised title', author: 'New Author' }); assert.equal(closed, 0);
+  resolve({ saved: false, message: 'Storage unavailable' }); await saving; root = f.render();
+  assert.equal(labelled(root, 'Book title').value, '  A revised title  '); assert.equal(labelled(root, 'Book author').value, 'New Author');
+  labelled(root, 'Cancel book changes').onPress(); assert.equal(closed, 1); f.h.unmount();
+});
+
+test('book editor rejects an empty title before saving, and cancelling never submits edits', async () => {
+  let saved = 0, closed = 0;
+  const f = coverEditorHarness({ onSave: async () => { saved++; return { saved: true }; }, onClose: () => closed++ });
+  labelled(f.root(), 'Book title').onChangeText('   '); f.render();
+  await labelled(f.root(), 'Save book changes').onPress(); const root = f.render();
+  assert.equal(saved, 0); assert.match(elements(root).find(node => node.props?.accessibilityRole === 'alert').props.children, /Enter a title/);
+  labelled(root, 'Cancel book changes').onPress(); assert.equal(closed, 1); assert.equal(saved, 0); f.h.unmount();
 });

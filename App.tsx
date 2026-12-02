@@ -805,7 +805,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
   const handleUpdateBookCover = async (bookId: string, draft: BookCoverDraft): Promise<CoverSaveResult> => {
     if (!spaceActive.current || libraryLoadState.current !== 'ready') {
-      return { saved: false, message: 'The saved library is unavailable. Wait for it to load, or restart Folio before saving a cover.' };
+      return { saved: false, message: 'The saved library is unavailable. Wait for it to load, or restart Folio before saving book changes.' };
     }
     if (savingCover.current || removingBook.current) return { saved: false, message: 'A book change is still saving. Try again shortly.' };
     savingCover.current = true;
@@ -831,7 +831,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
   const handleRemoveBooks = async (bookIds: readonly string[]): Promise<BookRemovalResult> => {
     if (!spaceActive.current || !bookIds.length || bookIds.some(id => !booksRef.current.some(item => item.id === id))) return { removed: false, message: 'A selected book is no longer available in this Library. Check your selection.' };
-    if (savingCover.current) return { removed: false, message: 'The book cover is still saving. Try removal again shortly.' };
+    if (savingCover.current) return { removed: false, message: 'The book changes are still saving. Try removal again shortly.' };
     if (removingBook.current) return { removed: false, message: 'Another book removal is still in progress. Try again shortly.' };
     if (libraryLoadState.current !== 'ready') {
       return { removed: false, message: libraryLoadState.current === 'error'

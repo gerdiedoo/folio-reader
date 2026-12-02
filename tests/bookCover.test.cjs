@@ -113,3 +113,33 @@ test('a photo copy still in progress cannot publish cover metadata or remove the
  const saving=saveBookCover('book',photo,f.storage);await flush();assert.equal(f.books()[0].coverUrl,original().coverUrl);assert.deepEqual(f.events,[]);assert.equal(f.removed.length,0);
  release();assert.equal((await saving).saved,true);assert.deepEqual(f.events,['copy','save','publish']);
 });
+
+
+test('title, author and cover save together without changing book identity, source or reading state', async () => {
+  const f = fixture();
+  f.change(books => books.map(book => book.id === 'book' ? { ...book, author: 'Old author', documentFingerprint: 'source-bytes', isFinished: true, completedAt: '2026-11-28T12:00:00Z' } : book));
+  const result = await saveBookCover('book', { ...photo, metadata: { title: '  Revised   title ', author: ' Mary\nShelley ' } }, f.storage); await flush();
+  assert.equal(result.saved, true);
+  const saved = f.storage.durable[0];
+  assert.equal(saved.title, 'Revised title'); assert.equal(saved.author, 'Mary Shelley');
+  assert.equal(saved.id, 'book'); assert.equal(saved.currentPage, 8); assert.equal(saved.documentFingerprint, 'source-bytes'); assert.equal(saved.isFinished, true);
+  assert.equal(saved.completedAt, '2026-11-28T12:00:00Z'); assert.deepEqual(saved.readingPosition, original().readingPosition);
+  assert.equal(f.uploads[0].title, 'Revised title'); assert.equal(f.uploads[0].author, 'Mary Shelley');
+});
+
+test('failed book edits retain original metadata and cover until the combined save succeeds', async () => {
+  const f = fixture(); f.fail(true);
+  const draft = { ...photo, metadata: { title: 'New title', author: 'New author' } };
+  assert.equal((await saveBookCover('book', draft, f.storage)).saved, false);
+  assert.equal(f.books()[0].title, 'A book'); assert.equal(f.books()[0].coverUrl, original().coverUrl); assert.equal(f.files.size, 1);
+  f.fail(false); assert.equal((await saveBookCover('book', draft, f.storage)).saved, true);
+  assert.equal(f.storage.durable[0].title, 'New title');
+});
+
+test('an empty title is rejected before copying photos; an unknown author can remain blank', async () => {
+  const f = fixture();
+  const result = await saveBookCover('book', { ...photo, metadata: { title: ' \n ', author: 'Author' } }, f.storage);
+  assert.equal(result.saved, false); assert.match(result.message, /Enter a title/); assert.deepEqual(f.events, []);
+  assert.equal((await saveBookCover('book', { ...photo, metadata: { title: 'A title', author: '  ' } }, f.storage)).saved, true);
+  assert.equal(f.books()[0].author, '');
+});
