@@ -34,7 +34,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       EXPO_PUBLIC_APP_VARIANT: production
       EXPO_NO_DOTENV: '1'
@@ -177,7 +177,7 @@ jobs:
           FOLIO_ANDROID_APK: ${{ runner.temp }}/folio.apk
         run: bash scripts/device-checks/start-emulator.sh
       - name: Exercise main Android reading and recovery journey
-        timeout-minutes: 12
+        timeout-minutes: 15
         env:
           FOLIO_ANDROID_EVIDENCE: ${{ runner.temp }}/folio-main-evidence
         run: |

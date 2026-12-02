@@ -137,20 +137,30 @@ def field_text(label, expected, timeout=15):
                 if any(key in line for key in ['mInputShown','mServedConnecting','packageName=', 'mCurrentFocus=', 'mFocusedApp='])]
     raise AssertionError('Editor did not show the text sent once: '+json.dumps({'field':label,'expected':expected,'node':last.attrib if last is not None else None,'android':diagnostic})[:2200])
 
+def type_text(label, text, existing='', masked=False):
+    # A single `input text` command floods Fabric with hardware key events.
+    # Type at a normal keyboard pace, sending every character exactly once.
+    # Observe the first character before continuing; a dropped first event fails.
+    # Wait for a prior Clear/delete to reach the native editor. Its accessible
+    # text is the hint while empty; typing before that commit can erase new text.
+    node=find(label)
+    field_text(label,existing or node.get('hint',''))
+    for index,char in enumerate(text):
+        adb('shell','input','text','%s' if char==' ' else char)
+        if index==0 and not masked:field_text(label,existing+char)
+        else:time.sleep(.10)
+    if not masked:field_text(label,existing+text)
+
 def check_library_search():
     field='Search Library by title or author'
     book='Folio device journey by Folio test fixture.'
     tap('Search Library');tap(field);focused_field(field)
-    adb('shell','input','text','Folio');time.sleep(.4)
-    field_text(field,'Folio')
-    adb('shell','input','text','%sdevice');time.sleep(.4)
-    field_text(field,'Folio device')
+    type_text(field,'Folio')
+    type_text(field,' device',existing='Folio')
     find(book,contains=True)
-    tap('Clear Library search');adb('shell','input','text','zzzzmissingbook');time.sleep(.4)
-    field_text(field,'zzzzmissingbook')
+    tap('Clear Library search');type_text(field,'zzzzmissingbook')
     find('No books match this search and filter. Try another title or author.')
-    tap('Clear Library search');adb('shell','input','text','Folio%stest%sfixture');time.sleep(.4)
-    field_text(field,'Folio test fixture')
+    tap('Clear Library search');type_text(field,'Folio test fixture')
     normal=list(map(int,re.findall(r'\d+',find(book,contains=True).get('bounds',''))))
     tap('3-column grid')
     dense=list(map(int,re.findall(r'\d+',find(book,contains=True).get('bounds',''))))
@@ -162,8 +172,7 @@ def check_library_search():
 def check_free_books_controls():
     tap('Browse books')
     field='Search books by title or author'
-    tap(field);focused_field(field);adb('shell','input','text','shelley');time.sleep(.4)
-    field_text(field,'shelley')
+    tap(field);focused_field(field);type_text(field,'shelley')
     tap('Sort books',contains=True);tap('Sort books by Title')
     field_text(field,'shelley')
     tap('Choose book subjects',contains=True);find('All subjects');tap('Close book filters')
@@ -193,7 +202,7 @@ def check_google_books_key():
     # with Google or claim successful provider search/download behavior.
     tap('Browse books');tap_google_books_source();tap('Google Books setup')
     field='Google Books API key';tap(field);focused_field(field)
-    adb('shell','input','text','folio-test-key-01234567890123456789')
+    type_text(field,'folio-test-key-01234567890123456789',masked=True)
     adb('shell','input','keyevent','KEYCODE_BACK');tap('Save Google Books key')
     find('Google Books key saved',contains=True);tap('Back to library')
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
@@ -226,7 +235,7 @@ def replace_editor_text(label, text):
     if old: adb('shell','input','keyevent',*(['KEYCODE_DEL']*len(old)))
     # Android exposes the placeholder as accessible text for an empty EditText.
     # Verify the complete replacement below rather than expecting an empty node.
-    adb('shell','input','text',text.replace(' ','%s'));field_text(label,text)
+    type_text(label,text)
 
 def tap_scrolled(label):
     width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
@@ -318,7 +327,7 @@ def run():
     tap('Resume Folio device journey by Folio test fixture');find('Scroll reading mode');screenshot('05-process-restart')
     restarted=pause_snapshot(before['id']);assert reopened['readingPosition']==restarted['readingPosition'], 'Restart changed the saved source position'
     launch();tap('Back to Library');tap('Notebook');tap('New quote');tap('Quote text')
-    adb('shell','input','text','A%ssynthetic%sreflection');tap('Quote reflection');adb('shell','input','text','Return%sto%sthe%ssource')
+    type_text('Quote text','A synthetic reflection');tap('Quote reflection');type_text('Quote reflection','Return to the source')
     adb('shell','input','keyevent','KEYCODE_BACK');tap('Save new highlight')
     find('A synthetic reflection',contains=True);screenshot('06-saved-reflection')
     adb('shell','settings','put','system','font_scale','1.5');time.sleep(1)
@@ -327,7 +336,7 @@ def run():
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');tap('Notebook');find('A synthetic reflection',contains=True)
     screenshot('08-reflection-after-restart')
     tap('Search Archive');tap('Search saved books, quotes, notes and vocabulary')
-    adb('shell','input','text','Folio');time.sleep(.4)
+    type_text('Search saved books, quotes, notes and vocabulary','Folio')
     find('Open book details for Folio device journey by Folio test fixture')
     screenshot('09-archive-search-results')
     tap('Open book details for Folio device journey by Folio test fixture');find('Read Folio device journey')
