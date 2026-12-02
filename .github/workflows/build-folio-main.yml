@@ -58,7 +58,7 @@ jobs:
         id: matching-apk
         if: github.event_name == 'push'
         run: |
-          baseline=6eb1bc3da8cda7f7efeb0796bb54cbcb80d59ae0
+          baseline=9985653496f529357e325a57977a4c8fc90c8841
           if git fetch --no-tags --depth=1 origin "$baseline"; then
             if [ "$(node scripts/compare-apk-inputs.cjs "$baseline" main)" = true ]; then echo 'eligible=true' >> "$GITHUB_OUTPUT"; fi
           fi
@@ -69,7 +69,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7, Node 24
         with:
           name: folio-main-apk
-          run-id: 45752097217
+          run-id: 46835476456
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Check Expo authentication is configured
