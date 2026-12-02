@@ -292,11 +292,18 @@ def native_library_books():
 
 def send_epub(filename, action, cold=False, mime='application/epub+zip'):
     uri='content://com.android.externalstorage.documents/document/'+quote('primary:Download/'+filename,safe='')
+    query=adb('shell','content','query','--uri',uri,'--projection','_display_name',check=False).decode(errors='replace')
+    contents=adb('exec-out','content','read','--uri',uri,check=False)
+    debug={'uri':uri,'query':query[:1200],'header':list(contents[:4]),'bytes':len(contents)}
+    (OUT/'incoming-intent-debug.json').write_text(json.dumps(debug,indent=2))
+    assert contents[:4]==b'PK\x03\x04', 'Synthetic provider URI was not readable: '+json.dumps(debug)
     if cold:adb('shell','am','force-stop',PACKAGE)
     args=['shell','am','start','-W','-a','android.intent.action.'+action,'-p',PACKAGE,'-d',uri,'-t',mime,'--grant-read-uri-permission']
     if action=='SEND':args+=['--eu','android.intent.extra.STREAM',uri]
     output=adb(*args).decode(errors='replace')
     assert 'Status: ok' in output and 'Error:' not in output, 'Android did not resolve the EPUB receiver: '+output
+    debug['grants']=adb('shell','dumpsys','activity','permissions',check=False).decode(errors='replace')[-2600:]
+    (OUT/'incoming-intent-debug.json').write_text(json.dumps(debug,indent=2))
 
 def check_incoming_epubs():
     original=library_record()
@@ -440,7 +447,8 @@ except Exception as error:
         editor=json.loads((OUT/'book-editor-check.json').read_text()) if (OUT/'book-editor-check.json').exists() else None
         incoming=json.loads((OUT/'incoming-check.json').read_text()) if (OUT/'incoming-check.json').exists() else None
         themes=json.loads((OUT/'theme-check.json').read_text()) if (OUT/'theme-check.json').exists() else None
-        message=json.dumps({'error':str(error),'completion':completion,'editor':editor,'themes':themes,'incoming':incoming,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
+        handoff=json.loads((OUT/'incoming-intent-debug.json').read_text()) if (OUT/'incoming-intent-debug.json').exists() else None
+        message=json.dumps({'error':str(error),'completion':completion,'editor':editor,'themes':themes,'incoming':incoming,'handoff':handoff,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
         print('::error title=Android reading journey failed::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
     except Exception:pass
     try:screenshot('failure')

@@ -75,7 +75,7 @@ jobs:
       - name: Check whether application inputs match the compiled APK
         id: matching-apk
         run: |
-          baseline=e41497855abbdc2c8b12a20b7570ce92a879f240
+          baseline=d7ded141ca8fbf6ae481d46dab696befd14ff451
           if git fetch --no-tags --depth=1 origin "$baseline"; then
             if [ "$(node scripts/compare-apk-inputs.cjs "$baseline")" = true ]; then
               echo 'eligible=true' >> "$GITHUB_OUTPUT"
@@ -89,7 +89,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7, Node 24
         with:
           name: folio-dev-apk
-          run-id: 46835473350
+          run-id: 46933014811
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Check Expo token is configured
