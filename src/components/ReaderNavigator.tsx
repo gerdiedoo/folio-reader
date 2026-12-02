@@ -11,6 +11,8 @@ export interface ChapterInfo {
   /** Index (into the source pages array) of the chapter's first page. */
   startIndex: number;
   pageCount: number;
+  wordOffset?: number;
+  depth?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -138,7 +140,7 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({ count, index, labelFor, onCo
 interface ChapterSheetProps {
   chapters: ChapterInfo[];
   currentIndex: number;
-  onSelect: (startIndex: number) => void;
+  onSelect: (startIndex: number, wordOffset?: number) => void;
   onClose: () => void;
 }
 
@@ -152,7 +154,7 @@ export const ChapterSheet: React.FC<ChapterSheetProps> = ({ chapters, currentInd
       <View style={styles.handle} />
       <View style={styles.sheetHead}>
         <Text accessibilityRole="header" style={styles.sheetTitle}>Contents</Text>
-        <Text style={styles.sheetCount}>{chapters.length} chapters</Text>
+        <Text style={styles.sheetCount}>{chapters.length} sections</Text>
         <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close contents" style={styles.closeBtn}>
           <Icon name="close" size={20} color={palette.muted} />
         </Pressable>
@@ -163,22 +165,18 @@ export const ChapterSheet: React.FC<ChapterSheetProps> = ({ chapters, currentInd
           return (
             <Pressable
               key={`${c.number}-${i}`}
-              onPress={() => onSelect(c.startIndex)}
+              onPress={() => onSelect(c.startIndex, c.wordOffset)}
               accessibilityRole="button"
-              accessibilityLabel={`Chapter ${i + 1}: ${c.title}, starts at page ${c.startIndex + 1}`}
+              accessibilityLabel={c.title}
               accessibilityState={{ selected: active }}
               onLayout={(e) => {
                 if (active) scrollRef.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 80), animated: false });
               }}
-              style={[styles.row, active && { backgroundColor: palette.primaryFixed }]}
+              style={[styles.row, { paddingLeft: 20 + Math.min(c.depth ?? 0, 4) * 12 }, active && { backgroundColor: palette.primaryFixed }]}
             >
-              <Text style={[styles.rowNo, active && { color: palette.primary }]}>{i + 1}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.rowTitle, active && { color: palette.primary }]} numberOfLines={2}>
                   {c.title}
-                </Text>
-                <Text style={styles.rowMeta}>
-                  {c.pageCount} {c.pageCount === 1 ? 'page' : 'pages'} · starts p. {c.startIndex + 1}
                 </Text>
               </View>
               {active ? <Icon name="check" size={18} color={palette.primary} /> : null}

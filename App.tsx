@@ -41,7 +41,8 @@ import { Toast } from './src/components/ui/Toast';
 import { INITIAL_BOOKS, INITIAL_GOAL } from './src/data/initialData';
 import { saveBookCover, type BookCoverDraft, type CoverSaveResult } from './src/lib/bookCover';
 import { type BookRemovalResult } from './src/lib/bookRemoval';
-import { applyReadingPosition, createReadingProgressWriter } from './src/lib/readingPosition';
+import { applyReadingPosition, createReadingProgressWriter, savedReadingPosition } from './src/lib/readingPosition';
+import { readingChapters, readingChapterIndex } from './src/lib/bookChapters';
 import { backupBookKey, backupProgressNotice, hasBackupReadingProgress, libraryBackupEntry, matchingLibraryBackupEntry, restoreLibraryProgress } from './src/lib/libraryBackup';
 import { hasPendingRestore, recoverPortableRestore, removeBooksWithRecovery } from './src/lib/backupRecovery';
 import { choosePortableBackup, exportPortableBackup, importPortableBackup } from './src/lib/portableBackupNative';
@@ -56,7 +57,7 @@ import { useAccountSync } from './src/lib/useAccountSync';
 import { randomUUID } from 'expo-crypto';
 import { createImportCommitter, ImportStorageError, waitForImportCommits } from './src/lib/bookImport';
 import { beginOriginalImport, recoverOriginalImport, hasPendingOriginalImport, IMPORT_JOURNAL } from './src/lib/importRecovery';
-import { parseEpubFile as parseEpubForStore } from './src/lib/epubParser';
+import { parseEpubFile as parseEpubForStore, refreshEpubChapters } from './src/lib/epubParser';
 import {
   CatalogBook,
   deleteDownloaded,
@@ -628,10 +629,12 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     const generation = ++navigationGeneration.current;
     setOpeningBookId(bookId); setReadingLoadError(null);
     try {
-      const loaded = await pageCache.load(bookId);
+      let loaded = await pageCache.load(bookId);
       if (!spaceActive.current || generation !== navigationGeneration.current || !booksRef.current.some(book => book.id === bookId)) return null;
       const fingerprint = booksRef.current.find(book => book.id === bookId)?.documentFingerprint;
       if (fingerprint && loaded.some(page => page.source && page.source.edition !== fingerprint)) throw Error('This reading text belongs to a different edition. Its files have been kept; recover the matching EPUB from Library.');
+      loaded = await refreshEpubChapters(booksRef.current.find(book => book.id === bookId)?.fileLocation, loaded);
+      if (!spaceActive.current || generation !== navigationGeneration.current || !booksRef.current.some(book => book.id === bookId)) return null;
       pageCache.pin(bookId); pageCache.put(bookId, loaded);
       setCustomPagesMap(pageCache.snapshot());
       return loaded;
@@ -645,13 +648,15 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     } finally { if (spaceActive.current && generation === navigationGeneration.current) setOpeningBookId(null); }
   };
   const handleOpenBook = async (bookId: string) => {
-    if (!await prepareBook(bookId)) return;
+    const pages = await prepareBook(bookId); if (!pages) return;
     const book = booksRef.current.find(b => b.id === bookId);
     if (!book) return;
-    const updatedBook = { ...book, lastOpened: new Date().toISOString() };
+    const saved = savedReadingPosition(book, pages), chapters = readingChapters(pages);
+    const currentChapter = chapters[readingChapterIndex(chapters, saved.index, saved.position.wordOffset ?? 0)]?.title ?? book.currentChapter;
+    const updatedBook = { ...book, currentChapter, lastOpened: new Date().toISOString() };
     booksRef.current = booksRef.current.map(item => item.id === bookId ? updatedBook : item);
-    setBooks(previous => previous.map(item => item.id === bookId ? { ...item, lastOpened: updatedBook.lastOpened } : item));
-    if (libraryLoadState.current === 'ready') void libraryStore.patch(bookId, { lastOpened: updatedBook.lastOpened }).catch(() => { if (spaceActive.current) showToast('Could not save the last-opened date on this device.'); });
+    setBooks(previous => previous.map(item => item.id === bookId ? { ...item, currentChapter, lastOpened: updatedBook.lastOpened } : item));
+    if (libraryLoadState.current === 'ready') void libraryStore.patch(bookId, { currentChapter, lastOpened: updatedBook.lastOpened }).catch(() => { if (spaceActive.current) showToast('Could not save the last-opened date on this device.'); });
     void upsertBookToSupabase(updatedBook);
     setBookDetailsId(null); setJumpTarget(null); setCurrentBookId(bookId); setActiveTab('reading');
   };

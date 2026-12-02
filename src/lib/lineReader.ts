@@ -1,19 +1,23 @@
-import type { BookContentPage } from '../types';
+import type { BookContentPage, ReadingPosition } from '../types';
 
 export interface LineChapter {
-  words: { text: string; start: number; end: number; segment: number }[];
+  words: { text: string; start: number; end: number; segment: number; pageWord: number }[];
   segments: { text: string; page: BookContentPage; startWord: number; endWord: number }[];
 }
 
 /** Keep original paragraph offsets so saved quotes remain findable in the reader. */
-export function createLineChapter(pages: BookContentPage[]): LineChapter {
+export function createLineChapter(pages: BookContentPage[], range: { start?: ReadingPosition; end?: ReadingPosition } = {}): LineChapter {
   const chapter: LineChapter = { words: [], segments: [] };
   for (const page of pages) {
+    let pageWord = 0;
     for (const text of [page.dropCap + page.paragraph1, page.paragraph2Lead + page.highlightedText + page.paragraph2Rest]) {
       const segment = chapter.segments.length;
       const startWord = chapter.words.length;
       for (const match of text.matchAll(/\S+/g)) {
-        chapter.words.push({ text: match[0], start: match.index!, end: match.index! + match[0].length, segment });
+        const offset = pageWord++;
+        if (range.start && (page.pageNumber < range.start.pageNumber || page.pageNumber === range.start.pageNumber && offset < (range.start.wordOffset ?? 0))) continue;
+        if (range.end && (page.pageNumber > range.end.pageNumber || page.pageNumber === range.end.pageNumber && offset >= (range.end.wordOffset ?? 0))) continue;
+        chapter.words.push({ text: match[0], start: match.index!, end: match.index! + match[0].length, segment, pageWord: offset });
       }
       if (chapter.words.length > startWord) chapter.segments.push({ text, page, startWord, endWord: chapter.words.length });
     }
@@ -22,10 +26,14 @@ export function createLineChapter(pages: BookContentPage[]): LineChapter {
 }
 
 export function firstLineWord(chapter: LineChapter, pageNumber: number, wordOffset = 0): number {
-  const segments = chapter.segments.filter(segment => segment.page.pageNumber === pageNumber);
-  if (!segments.length) return 0;
   const offset = Number.isSafeInteger(wordOffset) && wordOffset >= 0 ? wordOffset : 0;
-  return Math.min(segments[segments.length - 1].endWord - 1, segments[0].startWord + offset);
+  let last = -1;
+  for (let index = 0; index < chapter.words.length; index++) {
+    const word = chapter.words[index];
+    if (chapter.segments[word.segment]?.page.pageNumber !== pageNumber) continue;
+    last = index; if (word.pageWord >= offset) return index;
+  }
+  return Math.max(0, last);
 }
 
 export function linePassage(chapter: LineChapter, index: number): BookContentPage | undefined {

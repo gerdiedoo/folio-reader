@@ -17,6 +17,7 @@ import {
   FlatListProps,
 } from 'react-native';
 import { sourceTextLines, sourceLineAt, sourceLineForWord, type SourceLine } from '../lib/textLines';
+import { readingChapters, readingChapterIndex, chapterTitleForQuote } from '../lib/bookChapters';
 import { StructuredBlock } from './StructuredBlock';
 import { sliceRuns } from '../lib/richText';
 import { paginateContent, displayPageForPosition } from '../lib/readerPagination';
@@ -43,7 +44,7 @@ import {
   ReadingPosition,
 } from '../types';
 import { PassageSheet } from './PassageSheet';
-import { ChapterInfo, ChapterSheet, ScrubBar } from './ReaderNavigator';
+import { ChapterSheet, ScrubBar } from './ReaderNavigator';
 import { SingleLineReader } from './SingleLineReader';
 import { Icon } from './ui/Icon';
 import { ProgressBar } from './ui/ProgressBar';
@@ -261,10 +262,10 @@ const PageBlock = React.memo<PageBlockProps>(
 
     return (
       <View style={{ marginBottom: 20 }}>
-        {showChapterHeader && (
+        {showChapterHeader && !page.rich && (
           <View style={styles.chapterHead}>
             <Text style={[styles.chapterNo, { color: accent }]}>{page.chapterNumber}</Text>
-            {!page.rich?.some(block => block?.kind === 'heading' && block.text.toUpperCase() === page.chapterTitle) && <Text accessibilityRole="header" style={[styles.chapterTitle, { color: fg }]}>{page.chapterTitle}</Text>}
+            <Text accessibilityRole="header" style={[styles.chapterTitle, { color: fg }]}>{page.chapterTitle}</Text>
             <View style={[styles.rule, { backgroundColor: accent }]} />
           </View>
         )}
@@ -501,7 +502,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const fontFamily = readerFontFamily(settings.font);
   const hPad = MARGINS[settings.margins];
 
-  const scrollLayout = JSON.stringify([winWidth, fontScale, settings.font, baseSize, lineHeight, hPad]);
+  const scrollLayout = JSON.stringify(['source-headings-v1', winWidth, fontScale, settings.font, baseSize, lineHeight, hPad]);
   const scrollEpoch = scrollSession.current.epoch;
   const restoreScrollRef = useRef<() => void>(() => {});
   const recordScrollRef = useRef<(offset: number) => void>(() => {});
@@ -623,26 +624,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const [referenceReturn, setReferenceReturn] = useState<{ index: number; word: number } | null>(null);
   // ---- fast navigation: chapters and scrubber ----
-  const chapters = useMemo<ChapterInfo[]>(() => {
-    const list: ChapterInfo[] = [];
-    pages.forEach((p, i) => {
-      const last = list[list.length - 1];
-      if (last && last.number === p.chapterNumber) last.pageCount += 1;
-      else list.push({ number: p.chapterNumber, title: p.chapterTitle, startIndex: i, pageCount: 1 });
-    });
-    return list;
-  }, [pages]);
-
-  const currentChapterIdx = Math.max(
-    0,
-    chapters.findIndex((c) => pageIndex >= c.startIndex && pageIndex < c.startIndex + c.pageCount)
-  );
+  const chapters = useMemo(() => readingChapters(pages), [pages]);
+  const currentChapterIdx = readingChapterIndex(chapters, pageIndex, resumePosition.current.pageNumber === page?.pageNumber ? resumePosition.current.wordOffset ?? 0 : 0);
+  const currentChapter = chapters[currentChapterIdx];
+  const chapterTitle = currentChapter?.title ?? page?.chapterTitle ?? '';
+  const restartChapter = Boolean(currentChapter && (pageIndex > currentChapter.startIndex || pageIndex === currentChapter.startIndex && (resumePosition.current.wordOffset ?? 0) > currentChapter.wordOffset));
+  const previousChapterEnabled = restartChapter || Boolean(currentChapter && chapters.slice(0, currentChapterIdx).some(item => item.startIndex < currentChapter.startIndex || item.startIndex === currentChapter.startIndex && item.wordOffset < currentChapter.wordOffset));
 
   /** Jump to a source page in whichever reading mode is active. */
   const goToSource = useCallback(
     (target: number, wordOffset = 0) => {
       const idx = Math.max(0, Math.min(pages.length - 1, target));
-      const position = { pageNumber: pages[idx].pageNumber, ...(flowMode !== 'continuous' ? { wordOffset } : {}) };
+      const position = { pageNumber: pages[idx].pageNumber, ...(flowMode !== 'continuous' || wordOffset > 0 ? { wordOffset } : {}) };
       updatePageIndex(idx, position);
       if (flowMode === 'paginated') {
         const seg = displayPageForPosition(paginatedPages, position);
@@ -672,13 +665,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     const ch = chapters[currentChapterIdx];
     if (!ch) return;
     // like a media player: first press restarts the chapter, second goes back one
-    if (pageIndexRef.current > ch.startIndex) goToSource(ch.startIndex);
-    else if (currentChapterIdx > 0) goToSource(chapters[currentChapterIdx - 1].startIndex);
+    if (pageIndexRef.current > ch.startIndex || (resumePosition.current.wordOffset ?? 0) > ch.wordOffset) goToSource(ch.startIndex, ch.wordOffset);
+    else {
+      const previous = chapters.slice(0, currentChapterIdx).reverse().find(item => item.startIndex < ch.startIndex || item.startIndex === ch.startIndex && item.wordOffset < ch.wordOffset);
+      if (previous) goToSource(previous.startIndex, previous.wordOffset);
+    }
   }, [chapters, currentChapterIdx, goToSource]);
 
   const goNextChapter = useCallback(() => {
-    const next = chapters[currentChapterIdx + 1];
-    if (next) goToSource(next.startIndex);
+    const current = chapters[currentChapterIdx];
+    if (!current) return;
+    const next = chapters.slice(currentChapterIdx + 1).find(item => item.startIndex > current.startIndex || item.startIndex === current.startIndex && item.wordOffset > current.wordOffset);
+    if (next) goToSource(next.startIndex, next.wordOffset);
   }, [chapters, currentChapterIdx, goToSource]);
 
   const scrubPaginated = flowMode === 'paginated';
@@ -767,7 +765,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     anchor: sourceAnchorForQuote(pages.find(source => source.pageNumber === p.pageNumber) ?? p, quote),
     bookId: currentBook!.id,
     bookTitle: currentBook!.title,
-    chapter: p.chapterTitle,
+    chapter: chapterTitleForQuote(pages.find(source => source.pageNumber === p.pageNumber) ?? p, quote),
     page: p.pageNumber,
     loc: p.locNumber,
   });
@@ -875,8 +873,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     [hPad]
   );
   const chapterPages = useMemo(
-    () => page ? pages.filter(p => p.chapterNumber === page.chapterNumber) : [],
-    [page?.chapterNumber, pages]
+    () => currentChapter ? pages.slice(currentChapter.startIndex, currentChapter.startIndex + currentChapter.pageCount) : [],
+    [currentChapter, pages]
   );
 
   // ---- empty states ----
@@ -941,7 +939,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 {currentBook.title}
               </Text>
               <Text style={styles.hudChapter} numberOfLines={1}>
-                {page.chapterNumber} · {page.chapterTitle}
+                {chapterTitle}
               </Text>
             </View>
 
@@ -1131,7 +1129,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       ) : (
         <View style={styles.hudSlim}>
           <Text style={styles.hudChapter} numberOfLines={1}>
-            {page.chapterTitle}
+            {chapterTitle}
           </Text>
           <HudButton icon="fullscreen_exit" onPress={onToggleNavVisibility} label="Exit immersive mode" />
         </View>
@@ -1141,10 +1139,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       <View style={[styles.article, { backgroundColor: paper.bg }]}>
         {flowMode === 'single-line' ? (
           <SingleLineReader
-            key={`${currentBook.id}:${chapterPages[0]?.pageNumber}:${lineSeekVersion}`}
+            key={`${currentBook.id}:${currentChapter?.id ?? currentChapterIdx}:${lineSeekVersion}`}
             book={currentBook}
-            chapterTitle={page.chapterTitle}
+            chapterTitle={chapterTitle}
             chapterPages={chapterPages}
+            chapterStart={currentChapter ? { pageNumber: pages[currentChapter.startIndex].pageNumber, wordOffset: currentChapter.wordOffset } : undefined}
+            chapterEnd={chapters[currentChapterIdx + 1] ? { pageNumber: pages[chapters[currentChapterIdx + 1].startIndex].pageNumber, wordOffset: chapters[currentChapterIdx + 1].wordOffset } : undefined}
             initialPageNumber={page.pageNumber}
             initialWordOffset={resumePosition.current.pageNumber === page.pageNumber ? resumePosition.current.wordOffset : 0}
             onPositionChange={(source, wordOffset) => {
@@ -1298,11 +1298,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <Pressable
               onPress={goPrevChapter}
               accessibilityRole="button"
-              accessibilityLabel={pageIndex > (chapters[currentChapterIdx]?.startIndex ?? 0) ? 'Restart chapter' : 'Previous chapter'}
-              disabled={currentChapterIdx === 0 && pageIndex === 0}
-              accessibilityState={{ disabled: currentChapterIdx === 0 && pageIndex === 0 }}
+              accessibilityLabel={restartChapter ? 'Restart chapter' : 'Previous chapter'}
+              disabled={!previousChapterEnabled}
+              accessibilityState={{ disabled: !previousChapterEnabled }}
               hitSlop={6}
-              style={[styles.navBtn, currentChapterIdx === 0 && pageIndex === 0 && { opacity: 0.35 }]}
+              style={[styles.navBtn, !previousChapterEnabled && { opacity: 0.35 }]}
             >
               <Icon name="skip_previous" size={22} color={colors.onSurface} />
             </Pressable>
@@ -1394,9 +1394,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           chapters={chapters}
           currentIndex={currentChapterIdx}
           onClose={() => setChaptersOpen(false)}
-          onSelect={(startIndex) => {
+          onSelect={(startIndex, wordOffset) => {
             setChaptersOpen(false);
-            goToSource(startIndex);
+            goToSource(startIndex, wordOffset);
           }}
         />
       )}

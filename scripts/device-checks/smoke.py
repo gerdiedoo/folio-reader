@@ -380,6 +380,9 @@ def set_theme(name):
 def check_reader_themes():
     point=reveal_library_book('Folio device journey by Folio test fixture.')
     adb('shell','input','tap',*map(str,point));time.sleep(.4);tap('Read Folio device journey');find('Scroll reading mode')
+    tap('Contents');find('Trust the passage');tap('Trust the passage');find('Scroll reading mode')
+    assert not any(re.fullmatch(r'CHAPTER \d+',node.get('text','')) for node in nodes()), 'Reader injected a chapter ordinal absent from the EPUB'
+    (OUT/'chapter-check.json').write_text(json.dumps({'passed':True,'checks':['original heading in Contents','source heading destination','no invented chapter label']},indent=2))
     tap('Back to Library');set_theme('Charcoal');tap('Reading');find('Scroll reading mode');time.sleep(.6)
     charcoal=reader_colors('charcoal',(57,56,51),(137,52,20),(244,240,233),(183,176,165))
     tap('Back to Library');set_theme('Sepia');tap('Reading');find('Scroll reading mode');time.sleep(.6)
@@ -469,10 +472,11 @@ except Exception as error:
         editor=json.loads((OUT/'book-editor-check.json').read_text()) if (OUT/'book-editor-check.json').exists() else None
         incoming=json.loads((OUT/'incoming-check.json').read_text()) if (OUT/'incoming-check.json').exists() else None
         themes=json.loads((OUT/'theme-check.json').read_text()) if (OUT/'theme-check.json').exists() else None
+        chapters=json.loads((OUT/'chapter-check.json').read_text()) if (OUT/'chapter-check.json').exists() else None
         handoff=json.loads((OUT/'incoming-intent-debug.json').read_text()) if (OUT/'incoming-intent-debug.json').exists() else None
         detail=str(error)
         if isinstance(error,subprocess.CalledProcessError):detail+=' '+(error.stderr or b'').decode(errors='replace')[-1800:]
-        message=json.dumps({'error':detail,'completion':completion,'editor':editor,'themes':themes,'incoming':incoming,'handoff':handoff,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
+        message=json.dumps({'error':detail,'completion':completion,'editor':editor,'themes':themes,'chapters':chapters,'incoming':incoming,'handoff':handoff,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
         print('::error title=Android reading journey failed::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
     except Exception:pass
     try:screenshot('failure')

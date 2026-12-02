@@ -243,7 +243,7 @@ test('contents exposes chapter names, current selection and a named close action
     chapters: [{ number: '1', title: 'Arrival', startIndex: 0, pageCount: 3 }, { number: '2', title: 'The Garden', startIndex: 3, pageCount: 4 }],
     currentIndex: 1, onSelect: i => selected.push(i), onClose: () => { closed = true; },
   });
-  const chapter = labelled(root, 'Chapter 2: The Garden, starts at page 4');
+  const chapter = labelled(root, 'The Garden');
   assert.equal(chapter.accessibilityRole, 'button');
   assert.deepEqual(chapter.accessibilityState, { selected: true });
   chapter.onPress();
@@ -3330,4 +3330,53 @@ test('external catalog action opens the book query once and reports browser laun
   resolve(Error('No browser')); await flushJobs(); root = h.render(ExternalBookSearch,props);
   assert.match(elements(root).find(node => node.props?.accessibilityRole==='alert').props.children,/browser could not be opened/);
   h.unmount();
+});
+
+test('the saved search address controls book queries, and opening another address does not save it', async () => {
+ let stored=null;const calls=[];
+ const storage={loadJSONStrict:async()=>stored,saveJSONStrict:async(_,value)=>{stored=value;}};
+ const h=harness({runEffects:true});h.native.Linking={openURL:async url=>{calls.push(url);}};
+ const {ExternalBookSearch}=h.load('../src/components/ExternalBookSearch.tsx');
+ const props={book:{title:'A Book',author:'A Writer'},storage};
+ let root=h.render(ExternalBookSearch,props);await flushJobs();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Use annas-archive.org').onPress();root=h.render(ExternalBookSearch,props);
+ await labelled(root,'Save search address').onPress();await flushJobs();root=h.render(ExternalBookSearch,props);
+ assert.equal(stored,'https://annas-archive.org');
+ labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(calls[0]).origin,stored);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Anna’s Archive site address').onChangeText('https://other.example.org/');root=h.render(ExternalBookSearch,props);
+ labelled(root,'Open search site in browser').onPress();await flushJobs();assert.equal(calls.at(-1),'https://other.example.org');
+ labelled(root,'Cancel search address changes').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(calls.at(-1)).origin,'https://annas-archive.org');
+ assert.equal(stored,'https://annas-archive.org');h.unmount();
+});
+test('a search-address save failure retains the draft and exposes retry without replacing the active address', async () => {
+ let stored='https://annasarchive.io',fail=true;
+ const storage={loadJSONStrict:async()=>stored,saveJSONStrict:async(_,value)=>{if(fail)throw Error('Storage unavailable');stored=value;}};
+ const h=harness({runEffects:true});const {ExternalBookSearch}=h.load('../src/components/ExternalBookSearch.tsx');
+ const props={book:{title:'A Book',author:'A Writer'},storage};let root=h.render(ExternalBookSearch,props);await flushJobs();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Anna’s Archive site address').onChangeText('https://chosen.example.org');root=h.render(ExternalBookSearch,props);
+ labelled(root,'Save search address').onPress();await flushJobs();root=h.render(ExternalBookSearch,props);
+ assert.equal(labelled(root,'Anna’s Archive site address').value,'https://chosen.example.org');assert.equal(stored,'https://annasarchive.io');
+ assert.match(elements(root).find(node=>node.props?.accessibilityRole==='alert').props.children,/Storage unavailable/);
+ fail=false;labelled(root,'Save search address').onPress();await flushJobs();h.render(ExternalBookSearch,props);assert.equal(stored,'https://chosen.example.org');h.unmount();
+});
+test('structured book headings stay original and Contents can jump to a chapter in the second source block', () => {
+ const contents={version:1,id:'toc',title:'Contents',depth:0},chapter={version:1,id:'chapter-one',title:'Chapter 1: First light',depth:0};
+ const rich=(kind,text)=>({version:1,kind,text,runs:[{text}],targets:[]});
+ const first={...page(1,'Previous ending.'),dropCap:'',paragraph2Lead:'',highlightedText:'1 First light',paragraph2Rest:'',
+  chapterNumber:'CHAPTER 9',chapterTitle:'Contents',section:contents,sectionStarts:[{block:0,section:contents},{block:1,section:chapter}],
+  rich:[rich('paragraph','Previous ending.'),rich('heading','1 First light')]};
+ const second={...page(2,'A chapter paragraph.'),section:chapter,sectionStarts:[],rich:[rich('paragraph','A chapter paragraph.')]};
+ const f=scrollingReader({customPages:[first,second],currentBook:{id:'reading-book',title:'Read me',currentPage:1,totalPages:2}});
+ labelled(f.root(),'Contents').onPress();f.render();const sheet=elements(f.root()).find(node=>node.type==='ChapterSheet').props;
+ assert.equal(sheet.chapters[1].title,chapter.title);assert.equal(sheet.chapters[1].wordOffset,2);
+ sheet.onSelect(0,2);f.settle();f.viewport(400,2000);f.measure(1,24,1200);
+ const row=f.list().renderItem({item:first,index:0});row.props.onBlockLines(1,0,[{word:0,y:0,height:24}]);row.props.onBlockLines(1,1,[{word:2,y:350,height:24}]);
+ assert.equal(f.restored.at(-1).offset,374);
+ const renderBlock=typeof row.type==='function'?row.type:row.type.type;
+ const body=renderBlock(row.props);assert.ok(!elements(body).some(node=>node.type==='Text'&&node.props.children==='CHAPTER 9'));
+ f.h.unmount();assert.equal(f.positions.at(-1).position.wordOffset,2);
 });

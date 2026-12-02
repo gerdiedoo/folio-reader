@@ -4,9 +4,11 @@ import { XMLParser } from 'fast-xml-parser';
 import JSZip from 'jszip';
 import { parse as parseHtml } from 'node-html-parser';
 import { extractEpubStructure, type StructuredBlock } from './epubStructure';
+import { readEpubNavigation } from './epubNavigation';
+import { withBookChapters } from './bookChapters';
 import { validatedBookPages } from './bookPages';
 import { createEpubAssets } from './epubAssets';
-import { Book, BookContentPage } from '../types';
+import { Book, BookContentPage, RichBlock } from '../types';
 import { ImportStorageError, ImportCollisionError } from './bookImport';
 import { coversDir as defaultCoversDir, persistBookFile as defaultPersistBookFile, removeBookFiles as defaultRemoveBookFiles } from './localStore';
 import type { LocalStore } from './localStore';
@@ -140,7 +142,7 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
     const heading =
       cleanText(body.querySelector('h1, h2, h3, h4, h5, h6')?.text) ||
       cleanText(root.querySelector('title')?.text) ||
-      `Chapter ${rawChapters.length + 1}`;
+      'Book text';
     const paragraphs = await extractEpubStructure(body, chapterZip.name, element => assets.image(element, chapterZip.name));
 
     if (paragraphs.length > 0) {
@@ -149,7 +151,7 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
   }
 
   // Chapters → Folio reading pages (two paragraphs per page)
-  const pages: BookContentPage[] = [];
+  let pages: BookContentPage[] = [];
 
   if (rawChapters.length === 0) {
     throw new Error(
@@ -160,7 +162,7 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
   let globalPageNum = 1;
   let loc = 100;
 
-  rawChapters.forEach((ch, chIdx) => {
+  rawChapters.forEach((ch) => {
     for (let pIdx = 0; pIdx < ch.textParagraphs.length; pIdx += 2) {
       const p1 = ch.textParagraphs[pIdx]?.text || '';
       const p2 = ch.textParagraphs[pIdx + 1]?.text ?? '';
@@ -171,8 +173,8 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
       pages.push({
         rich: ch.textParagraphs.slice(pIdx, pIdx + 2).map(block => block.rich),
         source: { version: 1, edition: documentFingerprint, href: ch.href, paths: ch.textParagraphs.slice(pIdx, pIdx + 2).map(block => block.path) },
-        chapterTitle: ch.title.toUpperCase(),
-        chapterNumber: `CHAPTER ${chIdx + 1}`,
+        chapterTitle: ch.title,
+        chapterNumber: ch.title,
         folioNumber: `Folio ${globalPageNum}`,
         dropCap,
         paragraph1: p1Rest,
@@ -195,6 +197,8 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
     p.totalBookPages = pages.length;
     p.totalLoc = loc;
   });
+
+  pages = withBookChapters(pages, await readEpubNavigation(manifestMap, basePath, opf.spine?.['@_toc'], assets.readText));
 
   validatedBookPages(pages);
 
@@ -276,7 +280,7 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
     currentPage: 1,
     totalPages: pages.length,
     minutesLeft: Math.round(pages.length * 1.8),
-    currentChapter: pages[0]?.chapterNumber || 'Chapter 1',
+    currentChapter: pages[0]?.chapterNumber || 'Book text',
     lastOpened: 'Not yet read',
     isDownloaded: true,
     totalLoc: pages[pages.length - 1]?.totalLoc || 1000,
@@ -293,4 +297,66 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
   };
 
   return { book: newBook, pages };
+}
+
+/** Refresh old cached navigation without rewriting or repaginating a reader's book. */
+export async function refreshEpubChapters(fileUri: string | undefined, pages: BookContentPage[]): Promise<BookContentPage[]> {
+  if (!pages.length || pages.every(page => page.section && page.sectionStarts)) return pages;
+  const fallback = withBookChapters(pages);
+  if (!fileUri || !pages.every(page => page.source && page.rich)) return fallback;
+  try {
+    const file = new File(fileUri);
+    if (file.size > 64 * 1024 * 1024) return fallback;
+    const bytes = await file.bytes(); if (bytes.length > 64 * 1024 * 1024) return fallback;
+    const fingerprint = Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (pages.some(page => page.source?.edition !== fingerprint)) return fallback;
+    const assets = createEpubAssets(await JSZip.loadAsync(bytes));
+    const containerText = await assets.readText('META-INF/container.xml'); if (!containerText) return fallback;
+    const container = xml.parse(containerText);
+    const opfPath = asArray<any>(container?.container?.rootfiles?.rootfile)[0]?.['@_full-path'];
+    if (typeof opfPath !== 'string') return fallback;
+    const opfText = await assets.readText(opfPath); if (!opfText) return fallback;
+    const opf = xml.parse(opfText)?.package;
+    if (!opf) return fallback;
+    const manifest: Record<string, { href: string; mediaType: string; properties: string }> = {};
+    for (const item of asArray<any>(opf.manifest?.item)) if (item['@_id'] && item['@_href']) manifest[item['@_id']] = {
+      href: item['@_href'], mediaType: item['@_media-type'] ?? '', properties: item['@_properties'] ?? '',
+    };
+    const base = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+    const navigation = await readEpubNavigation(manifest, base, opf.spine?.['@_toc'], assets.readText);
+    // Earlier caches dropped empty <a id/name> targets. Recover their metadata
+    // from the matching original without changing cached text or source paths.
+    let enriched = pages;
+    const cachedFiles = new Map<string, { indices: number[]; images: NonNullable<RichBlock['image']>[] }>(), cachedTargets = new Set<string>();
+    pages.forEach((page, index) => {
+      const href = page.source!.href, entry = cachedFiles.get(href) ?? { indices: [], images: [] };
+      entry.indices.push(index);
+      for (const block of page.rich ?? []) if (block) {
+        if (block.image) entry.images.push(block.image);
+        for (const target of block.targets) cachedTargets.add(`${href}#${target}`);
+      }
+      cachedFiles.set(href, entry);
+    });
+    const missingFiles = new Set(navigation.filter(entry => {
+      const hash = entry.href.indexOf('#'); if (hash < 0) return false;
+      return cachedFiles.has(entry.href.slice(0, hash)) && !cachedTargets.has(entry.href);
+    }).map(entry => entry.href.slice(0, entry.href.indexOf('#'))));
+    for (const href of missingFiles) {
+      try {
+        const html = await assets.readText(href); if (!html) continue;
+        const root = parseHtml(html), cached = cachedFiles.get(href)!, images = [...cached.images];
+        const blocks = await extractEpubStructure(root.querySelector('body') ?? root, href, async () => {
+          const image = images.shift(); if (!image) throw Error('Cached image metadata is unavailable.'); return image;
+        });
+        const targets = new Map(blocks.map(block => [block.path, block.rich.targets]));
+        if (enriched === pages) enriched = [...pages];
+        for (const index of cached.indices) {
+          const page = pages[index];
+          enriched[index] = { ...page, rich: page.rich?.map((block, index) =>
+            block && targets.has(page.source!.paths[index]) ? { ...block, targets: targets.get(page.source!.paths[index])! } : block) };
+        }
+      } catch { /* Keep the cached content and use available original headings. */ }
+    }
+    return withBookChapters(enriched, navigation);
+  } catch { return fallback; } // Missing optional navigation does not hide saved reading text.
 }

@@ -56,7 +56,7 @@ export function paginateContent(
     let firstSegment = true;
 
     while (firstOffset < firstParagraph.length || secondOffset < secondParagraph.length) {
-      const chapterHeaderLines = firstSegment ? 3 : 0;
+      const chapterHeaderLines = firstSegment && !source.rich ? 3 : 0;
       let remainingLines = Math.max(1, maxLines - chapterHeaderLines);
       const firstStart = firstOffset;
       const firstCount = Math.min(remainingLines, firstParagraph.length - firstOffset);

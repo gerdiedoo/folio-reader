@@ -4,6 +4,15 @@ Browse book details include **Search Anna’s Archive**, which opens the system
 browser with the selected title and author. It is an external search, not a
 verified download source. Folio does not fetch files or check availability there.
 
+In 1.1.1, the address beside the search action opens an address selector. The
+default is the user-supplied `https://annasarchive.io/`; the previous
+`https://annas-archive.org/` remains selectable. Users can save another base HTTPS
+address. The choice is stored locally for the reading space and confirmed before
+the selector closes. **Open site** opens the draft address in the browser without
+saving it, so users can check it on their own network. These choices are addresses,
+not an independently verified mirror list. The cloud development environment
+cannot check their live availability.
+
 On Android, download an EPUB, then choose **Open with Folio** or **Share → Folio**
 (**Folio Dev** when testing the development app). Android grants access to that
 chosen file. Folio copies it to private storage, imports it, and updates Library.

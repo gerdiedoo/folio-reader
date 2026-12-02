@@ -113,7 +113,12 @@ interface Context { kind: RichBlock['kind']; level?: number; marker?: string; qu
 export async function extractEpubStructure(body: HTMLElement, chapter: string, image: (node: HTMLElement) => Promise<NonNullable<RichBlock['image']>>): Promise<StructuredBlock[]> {
   const result: StructuredBlock[] = [];
   let parts: TextPart[] = [], firstPath = '', context: Context = { kind: 'paragraph' }, targets = new Set<string>();
-  const push = (block: StructuredBlock) => { if (result.length >= 50000 || block.text.length > 1000000) throw Error('This EPUB contains a chapter too large to prepare safely.'); result.push(block); };
+  const pendingTargets = new Set<string>();
+  const push = (block: StructuredBlock) => {
+    if (result.length >= 50000 || block.text.length > 1000000) throw Error('This EPUB contains a chapter too large to prepare safely.');
+    if (pendingTargets.size) { block.rich.targets = [...new Set([...pendingTargets, ...block.rich.targets])]; pendingTargets.clear(); }
+    result.push(block);
+  };
   const flush = () => {
     const runs = normalize(parts), text = runs.map(run => run.text).join('');
     if (text.trim()) push({ text, path: firstPath, rich: { version: 1, kind: context.kind, text, runs, targets: [...targets],
@@ -129,7 +134,11 @@ export async function extractEpubStructure(body: HTMLElement, chapter: string, i
     const element = node as HTMLElement, tag = tagOf(node);
     if (suppressed(element)) return;
     if (UNSUPPORTED.has(tag)) throw Error(`This EPUB uses ${tag.toLowerCase()} content that Folio cannot display faithfully yet. Choose another edition; the original file is unchanged.`);
-    const id = element.getAttribute('id') || element.getAttribute('xml:id');
+    const id = element.getAttribute('id') || element.getAttribute('xml:id') || (tag === 'A' ? element.getAttribute('name') : undefined);
+    if (id && !element.text.trim() && !element.querySelector('img, svg, table')) {
+      // Empty EPUB 2 anchors commonly precede the actual chapter heading.
+      if (firstPath) targets.add(id); else pendingTargets.add(id);
+    }
     const nextIds = id ? [...ids, id] : ids;
     if (tag === 'IMG' || tag === 'SVG') {
       flush(); const asset = await image(element), text = asset.alt || '[Illustration]';
@@ -172,7 +181,9 @@ export async function extractEpubStructure(body: HTMLElement, chapter: string, i
     for (const [index, child] of node.childNodes.entries()) await visit(child, `${path}/${index}`, next, nextStyle, nextIds);
     if (block) flush();
   };
-  await visit(body, 'body', { kind: 'paragraph' }, {}, []); flush(); return result;
+  await visit(body, 'body', { kind: 'paragraph' }, {}, []); flush();
+  if (pendingTargets.size && result.length) result[result.length - 1].rich.targets = [...new Set([...result[result.length - 1].rich.targets, ...pendingTargets])];
+  return result;
 }
 
 export function validRichBlock(value: unknown): value is RichBlock {

@@ -701,7 +701,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           </View>
           {detailBook.catalogKind === 'work' && <EpubSources storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
             disabled={!downloads && !!active} activeId={active?.id} errors={downloadErrors} />}
-          <ExternalBookSearch key={detailBook.id} book={detailBook} />
+          <ExternalBookSearch key={detailBook.id} book={detailBook} storage={storage} />
           {!!detailBook.languages?.length && <View style={styles.detailsSection}>
             <Text style={styles.detailsSectionTitle}>Language</Text><Text selectable style={styles.subtitle}>{detailBook.languages.join(', ')}</Text>
           </View>}
