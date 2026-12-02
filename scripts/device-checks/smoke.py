@@ -221,16 +221,28 @@ def replace_editor_text(label, text):
     # Verify the complete replacement below rather than expecting an empty node.
     adb('shell','input','text',text.replace(' ','%s'));field_text(label,text)
 
+def tap_scrolled(label):
+    width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
+    for _ in range(7):
+        try:
+            node=find(label,timeout=2)
+            bounds=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
+            if len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]-bounds[1]>=24 and bounds[1]>height*.10 and bounds[3]<height*.85:
+                tap_node(node);return
+        except AssertionError:pass
+        adb('shell','input','swipe',str(width//2),str(int(height*.70)),str(width//2),str(int(height*.35)),'450');time.sleep(.4)
+    raise AssertionError('Scroll did not expose action: '+label)
+
 def check_book_editor():
     original=library_record()
     point=reveal_library_book('Folio device journey by Folio test fixture.')
     adb('shell','input','tap',*map(str,point));time.sleep(.4)
-    tap('Edit book Folio device journey')
+    tap_scrolled('Edit book Folio device journey')
     replace_editor_text('Book title','Edited Folio journey')
     adb('shell','input','keyevent','KEYCODE_BACK')
     replace_editor_text('Book author','Edited Folio author')
     adb('shell','input','keyevent','KEYCODE_BACK')
-    tap('Typographic cover');tap('sage cover color');screenshot('12-edited-book-preview')
+    tap_scrolled('Typographic cover');tap_scrolled('sage cover color');screenshot('12-edited-book-preview')
     tap('Save book changes');find('Edited Folio journey by Edited Folio author.',contains=True)
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
     find('Edited Folio journey by Edited Folio author.',contains=True)
@@ -241,11 +253,11 @@ def check_book_editor():
     assert edited.get('coverStyle')=='typographic' and edited.get('coverTint')=='sage', 'Combined cover edit did not survive restart'
     screenshot('13-edited-book-after-restart')
     point=reveal_library_book('Edited Folio journey by Edited Folio author.')
-    adb('shell','input','tap',*map(str,point));time.sleep(.4);tap('Edit book Edited Folio journey')
+    adb('shell','input','tap',*map(str,point));time.sleep(.4);tap_scrolled('Edit book Edited Folio journey')
     replace_editor_text('Book title','Folio device journey')
     adb('shell','input','keyevent','KEYCODE_BACK')
     replace_editor_text('Book author','Folio test fixture')
-    adb('shell','input','keyevent','KEYCODE_BACK');tap('Illustrated cover');tap('Save book changes')
+    adb('shell','input','keyevent','KEYCODE_BACK');tap_scrolled('Illustrated cover');tap('Save book changes')
     find('Folio device journey by Folio test fixture.',contains=True)
     (OUT/'book-editor-check.json').write_text(json.dumps({'passed':True,'checks':['title and author edit','combined cover save','process restart persistence','same book identity and reading position']},indent=2))
 
