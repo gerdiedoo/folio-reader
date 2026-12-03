@@ -361,15 +361,18 @@ def reader_colors(theme, surface, selected, ink, muted):
         def bounds(node):return list(map(int,re.findall(r'\d+',node.get('bounds',''))))
         def pixel(x,y):return tuple(raw[offset+(y*width+x)*4:offset+(y*width+x)*4+3])
         def bg(node):
-            x1,y1,x2,y2=bounds(node);return pixel((x1+x2)//2,y1+8)
+            x1,y1,x2,y2=bounds(node);return pixel(x1+8,(y1+y2)//2)
         def has_ink(node,color):
             x1,y1,x2,y2=bounds(node);count=0
             for y in range(max(0,y1),min(height,y2),2):
                 for x in range(max(0,x1),min(width,x2),2):
                     if max(abs(a-b) for a,b in zip(pixel(x,y),color))<=3:count+=1
             return count>=3
-        last={'inactive':bg(inactive),'selected':bg(active),'titleInk':has_ink(title,ink),'footerInk':has_ink(footer,muted)}
-        if all(max(abs(a-b) for a,b in zip(last[key],color))<=3 for key,color in [('inactive',surface),('selected',selected)]) and last['titleInk'] and last['footerInk']:
+        x1,y1,x2,y2=bounds(active)
+        face_rows=sum(max(abs(a-b) for a,b in zip(pixel(x1+8,y),selected))<=3 for y in range(y1,y2))
+        last={'inactive':bg(inactive),'selected':bg(active),'titleInk':has_ink(title,ink),'footerInk':has_ink(footer,muted),'touchHeight':y2-y1,'selectedFaceHeight':face_rows}
+        compact=0<face_rows<(y2-y1)*.85
+        if all(max(abs(a-b) for a,b in zip(last[key],color))<=3 for key,color in [('inactive',surface),('selected',selected)]) and last['titleInk'] and last['footerInk'] and compact:
             screenshot('14-theme-'+theme);return last
         time.sleep(.4)
     raise AssertionError('Reader chrome did not follow '+theme+': '+json.dumps(last))
@@ -389,6 +392,53 @@ def check_reader_themes():
     sepia=reader_colors('sepia',(234,220,197),(168,75,41),(60,42,30),(120,103,84))
     tap('Back to Library');set_theme('Parchment');tap('Library')
     (OUT/'theme-check.json').write_text(json.dumps({'passed':True,'charcoal':charcoal,'sepia':sepia},indent=2))
+
+def check_reimport_removal():
+    # Seed only synthetic metadata in the disposable emulator's Guest space.
+    # All removals go through the installed app, its confirmation, and journal.
+    tap('Back to Library');before=library_record()
+    adb('shell','am','force-stop',PACKAGE);library_record()
+    device_db=f'/data/data/{PACKAGE}/databases/RKStorage'
+    owner=adb('shell','stat','-c','%u:%g',device_db).decode().strip()
+    dbfile=OUT/'synthetic-state'/'RKStorage'
+    names=['Recovery fixture one','Recovery fixture two']
+    entries=[{'id':json.dumps([name.lower(),'folio fixture'],separators=(',',':')),'title':name,'author':'Folio fixture','reason':'Synthetic missing EPUB'} for name in names]
+    db=sqlite3.connect(dbfile)
+    try:
+        keys=[key for key, in db.execute('select key from catalystLocalStorage') if key.endswith('.libraryRecoveryBooks')]
+        assert len(keys)==1 and '%3Aguest.' in keys[0], 'Recovery fixture requires one disposable Guest reading space'
+        key=keys[0]
+        existing=json.loads(db.execute('select value from catalystLocalStorage where key=?',(key,)).fetchone()[0])
+        assert existing==[], 'Do not replace an existing re-import list'
+        db.execute('update catalystLocalStorage set value=? where key=?',(json.dumps(entries),key));db.commit()
+        db.execute('pragma wal_checkpoint(TRUNCATE)')
+    finally:db.close()
+    adb('shell','rm','-f',device_db+'-wal',device_db+'-shm')
+    adb('push',str(dbfile),device_db);adb('shell','chown',owner,device_db);adb('shell','chmod','600',device_db)
+    launch();find('Folio Library');tap('Search Library');tap('Search Library by title or author')
+    focused_field('Search Library by title or author');type_text('Search Library by title or author','Recovery fixture')
+    adb('shell','input','keyevent','KEYCODE_BACK')
+    tap('Remove re-import entry '+names[0]);tap('Remove '+names[0]+' from Library');tap('Open Library')
+    # Confirm durable removal before selecting the second entry after restart.
+    adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');library_record()
+    db=sqlite3.connect(dbfile)
+    try:saved=json.loads(db.execute('select value from catalystLocalStorage where key=?',(key,)).fetchone()[0])
+    finally:db.close()
+    assert saved==entries[1:], 'Single re-import removal did not survive restarting Folio'
+    tap('Search Library');tap('Search Library by title or author');focused_field('Search Library by title or author')
+    type_text('Search Library by title or author','Recovery fixture');adb('shell','input','keyevent','KEYCODE_BACK')
+    node=find('Re-import '+names[1]+' from a local EPUB')
+    x1,y1,x2,y2=map(int,re.findall(r'\d+',node.get('bounds','')))
+    adb('shell','input','swipe',str((x1+x2)//2),str((y1+y2)//2),str((x1+x2)//2),str((y1+y2)//2),'650')
+    tap('Remove 1 selected book');tap('Remove '+names[1]+' from Library');tap('Open Library')
+    adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');after=library_record()
+    db=sqlite3.connect(dbfile)
+    try:saved=json.loads(db.execute('select value from catalystLocalStorage where key=?',(key,)).fetchone()[0])
+    finally:db.close()
+    assert saved==[], 'Selected re-import entry returned after restarting Folio'
+    assert after['id']==before['id'] and after.get('readingPosition')==before.get('readingPosition'), 'Re-import removal changed an unselected book'
+    tap('Notebook');find('A synthetic reflection',contains=True);screenshot('16-reimport-removal-preserved-notes')
+    (OUT/'reimport-removal-check.json').write_text(json.dumps({'passed':True,'checks':['direct re-import removal','re-import long-press selection','JSON recovery identifiers','single and selected removals survive restart','unselected source position and note retained']},indent=2))
 
 def run():
     ensure_emulator_root()
@@ -460,7 +510,8 @@ def run():
     find('Open book details for Folio device journey by Folio test fixture')
     screenshot('09-archive-search-results')
     tap('Open book details for Folio device journey by Folio test fixture');find('Read Folio device journey')
-    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart','native reader palette pixels after theme changes','warm VIEW and cold SEND EPUB imports','incoming duplicate suppression'],'talkback':'requires phone testing','book':before['id']},indent=2))
+    check_reimport_removal()
+    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart','native reader palette pixels after theme changes','warm VIEW and cold SEND EPUB imports','incoming duplicate suppression','single and selected re-import removal persists across restart'],'talkback':'requires phone testing','book':before['id']},indent=2))
 try:run()
 except Exception as error:
     try:

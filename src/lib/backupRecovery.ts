@@ -4,6 +4,7 @@ import { createLexiconArchive } from './lexiconArchive';
 import { createReaderSettingsStore } from './readerSettingsStore';
 import { readBookmarks } from './bookmarks';
 import { backupGoal, portableBook, type BackupSnapshot, type PreparedBackup } from './portableBackup';
+import type { LibraryRecoveryBook } from './catalog';
 import type { Book } from '../types';
 
 interface Storage {
@@ -17,7 +18,12 @@ export interface RestoreFiles {
 }
 const KEY = 'restoreJournal';
 const TARGETS = ['libraryArchive', 'highlightArchive', 'lexiconArchive', 'bookmarks', 'settingsArchive', 'goal'] as const;
-type Values = { [K in typeof TARGETS[number]]: unknown };
+type Values = { [K in typeof TARGETS[number]]: unknown } & { libraryRecoveryBooks?: LibraryRecoveryBook[] };
+// These title/author keys are metadata identities, never file paths or cloud book IDs.
+function recoveryBooks(value: unknown): LibraryRecoveryBook[] {
+  if (!Array.isArray(value) || !value.every(item => item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string' && item.id.length > 0 && typeof item.title === 'string' && typeof item.author === 'string') || new Set(value.map(item => item.id)).size !== value.length) throw Error('The saved re-import list could not be read. Existing entries have been kept.');
+  return value;
+}
 interface Journal { version: 1; kind: 'portable-restore' | 'book-removal'; values: Values }
 
 /** Call with the reading UI unmounted. Queue barriers drain all earlier archive writes. */
@@ -32,7 +38,11 @@ export async function readBackupSnapshot(storage: Storage): Promise<BackupSnapsh
 
 async function validateJournal(value: unknown): Promise<Journal> {
   const j = value as Journal;
-  if (!j || j.version !== 1 || !['portable-restore', 'book-removal'].includes(j.kind) || !j.values || Object.keys(j.values).length !== TARGETS.length || TARGETS.some(key => !Object.hasOwn(j.values, key))) throw Error('The recovery journal could not be read. Existing saved work has been kept.');
+  if (!j || j.version !== 1 || !['portable-restore', 'book-removal'].includes(j.kind) || !j.values || Object.keys(j.values).some(key => ![...TARGETS, 'libraryRecoveryBooks'].includes(key)) || TARGETS.some(key => !Object.hasOwn(j.values, key))) throw Error('The recovery journal could not be read. Existing saved work has been kept.');
+  if (Object.hasOwn(j.values, 'libraryRecoveryBooks')) {
+    if (j.kind !== 'book-removal') throw Error('Unexpected re-import list in the recovery journal.');
+    recoveryBooks(j.values.libraryRecoveryBooks);
+  }
   // Reuse the real archive validators before replaying any partially applied write.
   const preview: Storage = { storageKey: key => `journal-check:${key}`, saveJSONStrict: async () => { throw Error('Read only'); },
     loadJSONEntryStrict: async key => ({ present: Object.hasOwn(j.values, key), value: j.values[key as keyof Values] }) };
@@ -51,6 +61,7 @@ export async function recoverPortableRestore(storage: Storage): Promise<void> {
   if (!entry.present || entry.value === null) return;
   const journal = await validateJournal(entry.value);
   for (const key of TARGETS) await storage.saveJSONStrict(key, journal.values[key]);
+  if (Object.hasOwn(journal.values, 'libraryRecoveryBooks')) await storage.saveJSONStrict('libraryRecoveryBooks', journal.values.libraryRecoveryBooks);
   await storage.saveJSONStrict(KEY, null);
 }
 
@@ -60,15 +71,20 @@ export async function removeBookWithRecovery(storage: Storage, bookId: string): 
 }
 
 /** One durable intent covers the entire selection, including its saved work. */
-export async function removeBooksWithRecovery(storage: Storage, bookIds: readonly string[]): Promise<string[]> {
-  if (!bookIds.length || bookIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(id))) throw Error('Select books from this Library before removing them.');
-  const ids = new Set(bookIds);
+export async function removeBooksWithRecovery(storage: Storage, bookIds: readonly string[], recoveryIds: readonly string[] = []): Promise<string[]> {
+  if ((!bookIds.length && !recoveryIds.length) || recoveryIds.some(id => typeof id !== 'string' || !id.length) || bookIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(id))) throw Error('Select books from this Library before removing them.');
+  const ids = new Set(bookIds), missingIds = new Set(recoveryIds);
   await recoverPortableRestore(storage);
   const [library, notes, words] = await Promise.all([createLibraryStore(storage).load(), createHighlightArchive(storage).load(), createLexiconArchive(storage).load()]);
   const current = await readBackupSnapshot(storage);
+  const recoveryEntry = missingIds.size ? await storage.loadJSONEntryStrict('libraryRecoveryBooks') : null;
+  const missing = recoveryEntry?.present ? recoveryBooks(recoveryEntry.value) : [];
+  const selectedMissing = missing.filter(item => missingIds.has(item.id));
+  if (selectedMissing.length !== missingIds.size) throw Error('A selected re-import entry is no longer in this reading space. Check the selection.');
   const selected = library.books.filter(item => ids.has(item.id));
   if (selected.length !== ids.size) throw Error('A selected book is no longer in this reading space. Check the selection before removing books.');
   const journal: Journal = { version: 1, kind: 'book-removal', values: {
+    ...(missingIds.size ? { libraryRecoveryBooks: missing.filter(item => !missingIds.has(item.id)) } : {}),
     libraryArchive: { ...library, books: library.books.filter(item => !ids.has(item.id)), removedBookIds: [...new Set([...library.removedBookIds, ...ids])],
       pendingFileRemovals: [...library.pendingFileRemovals.filter(item => !ids.has(item.id)), ...selected.map(book => ({ id: book.id, coverUrl: book.coverUrl }))] },
     highlightArchive: { ...notes, items: notes.items.filter(item => !ids.has(item.bookId)), removedBookIds: [...new Set([...notes.removedBookIds, ...ids])],
@@ -80,7 +96,7 @@ export async function removeBooksWithRecovery(storage: Storage, bookIds: readonl
   await validateJournal(journal);
   await storage.saveJSONStrict(KEY, journal);
   await recoverPortableRestore(storage);
-  return selected.map(book => book.title);
+  return [...selected, ...selectedMissing].map(book => book.title);
 }
 
 /** Add independently identified copies; existing books, annotations and deletion markers survive. */

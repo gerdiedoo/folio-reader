@@ -1063,7 +1063,7 @@ a fresh APK; it cannot be tested by reusing the previous signed APK.
    works without vibration.
 3. Change sort, filter and search. Verify selected IDs stay selected, hidden
    selections are counted, and Select shown / Deselect shown affect only matching
-   books. Recovery placeholders must not be included. Zero selected disables Remove.
+   books and re-import placeholders. Zero selected disables Remove.
 4. Tap Remove. Verify the confirmation names exactly the selected books and
    explains removal of their saved work. Cancel and Android Back must not delete
    anything. Exiting selection restores normal tap-to-details and cover editing.
@@ -1162,3 +1162,30 @@ a fresh APK; it cannot be tested by reusing the previous signed APK.
 - Cancel a picker, use an invalid EPUB, or simulate a failed save: Library filters
   must stay as they were and no falsely completed book should appear. Restart
   after a successful import and confirm its saved text is still readable.
+
+
+## Compact modes and re-import removal (1.1.4)
+
+The reader's Scroll / Pages / Line track now has a smaller visible face, less
+padding, and smaller labels. Its touch targets remain at least 48 points and grow
+with large system text. Check switching all three modes in each paper theme,
+including TalkBack and large text. The emulator palette check also measures the
+colored face separately from its larger touch target.
+
+Re-import cards now have a small trash action in the top-right corner. It opens
+the ordinary removal confirmation without opening the file picker. Holding one
+also enters selection with the same initial haptic as an available book. Select
+shown, filtering, and multi-removal include these cards alongside normal books.
+Cancel first, then remove disposable entries and restart to confirm they stay gone.
+
+Recovery identifiers are title/author keys, kept separate from real book IDs. A
+removal journal can now include the saved re-import list; older six-key journals
+remain readable. A failed or interrupted write rolls forward before reopening
+Library. Recovery-only removal does not create book-file cleanup requests or
+account deletion markers. Regression tests cover mixed selections, each journal
+write failing, corrupt data, stale selection, and identifier collisions.
+
+The Android journey seeds two synthetic missing-book records only in its
+disposable Guest emulator, then uses native controls for single and selected
+removals, restarts after both, and checks the unselected book and reflection.
+This does not change or inspect a signed-in user's Library.

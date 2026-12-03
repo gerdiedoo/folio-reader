@@ -1957,11 +1957,11 @@ test('selection survives sorting, two/three columns, list view and search; hidde
   assert.equal(selectionRows(root).length, 0); assert.equal(f.h.hardwareBack(), false); f.h.unmount();
 });
 
-test('Select shown excludes recovery placeholders and zero selected books cannot open removal', () => {
+test('Select shown includes recovery placeholders and zero selected books cannot open removal', () => {
   const f = libraryHarness(); let root = f.render(); libraryRows(root)[0].props.onLongPress(); root = f.render();
   labelled(root, 'Select all shown books').onPress(); root = f.render();
-  assert.ok(labelled(root, 'Remove 4 selected books'));
-  assert.equal(labelled(root, 'Re-import Café from a local EPUB').disabled, true);
+  assert.ok(labelled(root, 'Remove 5 selected books'));
+  assert.equal(selectionRows(root).find(node => node.props.accessibilityLabel.startsWith('Café by')).props.accessibilityState.checked, true);
   labelled(root, 'Deselect all shown books').onPress(); root = f.render();
   const remove = labelled(root, 'Remove 0 selected books'); assert.equal(remove.disabled, true); remove.onPress(); root = f.render();
   assert.equal(elements(root).some(node => node.props?.titles), false);
@@ -3285,9 +3285,11 @@ test('reader chrome follows live paper-theme changes including mode row, labels,
   for (const theme of ['parchment','sepia','white','charcoal','parchment']) {
     palette = createPalette(theme); f.change({ settings: { ...f.props().settings, theme } });
     const root = f.root(), button = labelled(root, 'Scroll reading mode');
-    const row = elements(root).find(node => node.type === 'View' && Array.isArray(node.props?.children) && node.props.children.some(child => child?.props?.accessibilityLabel === 'Scroll reading mode'));
-    assert.equal(flatStyle(row.props.style).backgroundColor, palette.surfaceContainer);
-    assert.equal(flatStyle(button.style).backgroundColor, palette.primaryContainer);
+    const row = elements(root).find(node => node.type === 'View' && Array.isArray(node.props?.children) && node.props.children.flat(Infinity).some(child => child?.props?.accessibilityLabel === 'Scroll reading mode'));
+    const track = elements(row).find(node => node.props?.style?.position === 'absolute');
+    assert.equal(flatStyle(track.props.style).backgroundColor, palette.surfaceContainer);
+    const face = elements(button.children).find(node => node.type === 'View');
+    assert.equal(flatStyle(face.props.style).backgroundColor, palette.primaryContainer);
     assert.ok(elements(button.children).filter(node => node.type === 'Text').every(node => flatStyle(node.props.style).color === palette.onPrimaryContainer));
     const title = elements(root).find(node => node.type === 'Text' && node.props.children === 'Read me');
     assert.equal(flatStyle(title.props.style).color, palette.onSurface);
@@ -3469,4 +3471,37 @@ test('disabled source-only book metadata is not fetched even if its cached row r
  f.props.sourceSettings={status:'ready',enabled:[],saving:false,error:null,toggle:async()=>true,retry(){}};
  f.render();await flushNative();let root=f.render();freeBookRow(f,root).onDetails(f.item);f.render();await flushNative();root=f.render();assert.equal(f.calls.details.length,0);
  const sources=elements(root).find(node=>node.type?.name==='EpubSources').props;assert.deepEqual(sources.sourceSettings.enabled,[]);f.h.unmount();
+});
+
+test('holding a re-import card selects it with haptics without opening the picker and can remove a mixed selection',async()=>{
+ const calls=[],f=libraryHarness({onRemoveBooks:async(...args)=>{calls.push(args);return {removed:true,message:'Removed'};}});
+ let root=f.render();labelled(root,'Re-import Café from a local EPUB').onLongPress();root=f.render();
+ assert.deepEqual(f.hapticCalls,['long-press']);assert.equal(f.pickerCalls(),0);assert.ok(labelled(root,'Remove 1 selected book'));
+ selectionRows(root).find(node=>node.props.accessibilityLabel.startsWith('Amber by')).props.onPress();root=f.render();
+ labelled(root,'Remove 2 selected books').onPress();root=f.render();const dialog=elements(root).find(node=>node.props?.titles);
+ assert.deepEqual(dialog.props.titles,['Amber','Café']);await dialog.props.onRemove();root=f.render();
+ assert.deepEqual(calls,[[['Amber'],['missing']]]);assert.equal(f.pickerCalls(),0);assert.equal(selectionRows(root).length,0);f.h.unmount();
+});
+test('re-import cards have a direct removal confirmation in grid and list without importing or deleting another book',async()=>{
+ for(const list of [false,true]){
+  const calls=[],f=libraryHarness({onRemoveBooks:async(...args)=>{calls.push(args);return {removed:true,message:'Removed'};}});let root=f.render();
+  if(list){labelled(root,'List view').onPress();root=f.render();}
+  labelled(root,'Remove re-import entry Café').onPress();root=f.render();let dialog=elements(root).find(node=>node.props?.titles);assert.deepEqual(dialog.props.titles,['Café']);
+  dialog.props.onClose();root=f.render();assert.equal(calls.length,0);assert.equal(f.pickerCalls(),0);
+  labelled(root,'Remove re-import entry Café').onPress();root=f.render();dialog=elements(root).find(node=>node.props?.titles);await dialog.props.onRemove();
+  assert.deepEqual(calls,[[[],['missing']]]);assert.equal(f.pickerCalls(),0);f.h.unmount();
+ }
+});
+test('recovery-only selection supports accessibility actions, Select shown, search and failed-removal retry',async()=>{
+ const f=libraryHarness({books:[],availableBookIds:[],recoveryBooks:[{id:'["one","author"]',title:'One',author:'Author'},{id:'["two","author"]',title:'Two',author:'Author'}],onRemoveBooks:async()=>({removed:false,message:'Try again'})});
+ let root=f.render();labelled(root,'Re-import One from a local EPUB').onAccessibilityAction({nativeEvent:{actionName:'longpress'}});root=f.render();
+ labelled(root,'Select all shown books').onPress();root=f.render();assert.ok(labelled(root,'Remove 2 selected books'));assert.ok(selectionRows(root).every(row=>!row.props.disabled));
+ labelled(root,'Remove 2 selected books').onPress();root=f.render();await elements(root).find(node=>node.props?.titles).props.onRemove();root=f.render();assert.ok(labelled(root,'Remove 2 selected books'));
+ elements(root).find(node=>node.props?.titles).props.onClose();f.props.searchRequest=1;f.render();root=f.render();labelled(root,'Search Library by title or author').onChangeText('Two');root=f.render();
+ assert.equal(selectionRows(root).length,1);assert.match(renderedText(root).replace(/\s+/g,' '),/1 selected book is outside this view/);labelled(root,'Deselect all shown books').onPress();root=f.render();assert.ok(labelled(root,'Remove 1 selected book'));f.h.unmount();
+});
+test('a missing-file book already in the library retains its ordinary removal flow',async()=>{
+ let removed;const f=libraryHarness({selectedBookId:'Cloud',onRemoveBook:async id=>{removed=id;return {removed:true,message:'Removed'};}});
+ let root=f.render();assert.equal(labelled(root,'Reading text unavailable').disabled,true);
+ labelled(root,'Manage removal of Cloud').onPress();root=f.render();const dialog=elements(root).find(node=>node.props?.title==='Cloud'&&node.props.onRemove);await dialog.props.onRemove();assert.equal(removed,'Cloud');f.h.unmount();
 });

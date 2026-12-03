@@ -73,7 +73,7 @@ interface LibraryViewProps {
   ) => Promise<void>;
   onUpdateBookCover: (bookId: string, draft: BookCoverDraft) => Promise<CoverSaveResult>;
   onRemoveBook: (bookId: string) => Promise<BookRemovalResult>;
-  onRemoveBooks: (bookIds: readonly string[]) => Promise<BookRemovalResult>;
+  onRemoveBooks: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult>;
   showToast: (msg: string) => void;
   bottomInset: number;
 }
@@ -81,6 +81,7 @@ interface LibraryViewProps {
 type Filter = LibraryFilter;
 type Sort = LibrarySort;
 type LibraryViewMode = 'grid' | 'list';
+type RemovalChoice = { id: string; key: string; title: string; kind: 'book' | 'recovery' };
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All Books' },
@@ -172,10 +173,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [editing, setEditing] = useState<Book | null>(null);
   const [removingBook, setRemovingBook] = useState<Book | null>(null);
   const [selection, setSelection] = useState<string[] | null>(null);
-  const [removingSelection, setRemovingSelection] = useState<Book[] | null>(null);
+  const [removingSelection, setRemovingSelection] = useState<RemovalChoice[] | null>(null);
   const selecting = selection !== null;
   const selectedIds = new Set(selection ?? []);
-  const selectedBooks = selecting ? books.filter(book => selectedIds.has(book.id)) : [];
+  const removalChoices: RemovalChoice[] = [...books.map(book => ({ id: book.id, key: `book:${book.id}`, title: book.title, kind: 'book' as const })), ...recoveryBooks.map(book => ({ id: book.id, key: `recovery:${book.id}`, title: book.title, kind: 'recovery' as const }))];
+  const selectedBooks = selecting ? removalChoices.filter(book => selectedIds.has(book.key)) : [];
   const toggleSelection = (id: string) => setSelection(current => current?.includes(id) ? current.filter(value => value !== id) : [...(current ?? []), id]);
   const selectBook = (id: string) => {
     if (libraryStatus !== 'ready') return;
@@ -193,10 +195,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useEffect(() => {
     setSelection(current => {
       if (current === null) return current;
-      const remaining = current.filter(id => books.some(book => book.id === id));
+      const remaining = current.filter(key => removalChoices.some(book => book.key === key));
       return remaining.length === current.length ? current : remaining;
     });
-  }, [books]);
+  }, [books, recoveryBooks]);
   useEffect(() => { if (libraryStatus !== 'ready') setSelection(null); }, [libraryStatus]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const libraryMounted = useRef(true);
@@ -208,7 +210,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return result;
   }} /> : null;
   const selectionDialog = removingSelection ? <BookRemovalDialog titles={removingSelection.map(book => book.title)} onClose={() => setRemovingSelection(null)} onRemove={async () => {
-    const result = await onRemoveBooks(removingSelection.map(book => book.id));
+    const ids = removingSelection.filter(book => book.kind === 'book').map(book => book.id);
+    const recoveryIds = removingSelection.filter(book => book.kind === 'recovery').map(book => book.id);
+    const result = await onRemoveBooks(ids, recoveryIds.length ? recoveryIds : undefined);
     if (result.removed && libraryMounted.current) { setRemovingSelection(null); setSelection(null); }
     return result;
   }} /> : null;
@@ -242,8 +246,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [books, recoveryBooks, query, filter, sort, available, isVisible]);
   const visible = results.books;
   const visibleRecoveryBooks = results.recovery;
-  const allShownSelected = visible.length > 0 && visible.every(book => selectedIds.has(book.id));
-  const hiddenSelectedCount = selectedBooks.filter(book => !visible.some(shown => shown.id === book.id)).length;
+  const shownKeys = [...visible.map(book => `book:${book.id}`), ...visibleRecoveryBooks.map(book => `recovery:${book.id}`)];
+  const allShownSelected = shownKeys.length > 0 && shownKeys.every(key => selectedIds.has(key));
+  const hiddenSelectedCount = selectedBooks.filter(book => !shownKeys.includes(book.key)).length;
   const filtered = Boolean(query.trim()) || filter !== 'all';
   const resetFilters = () => { setQuery(''); setFilter('all'); };
   const textStatus = (id: string) => libraryStatus === 'loading' ? 'Checking saved text.' : libraryStatus === 'error' ? 'Saved text could not be checked.' : available.has(id) ? 'Text saved on this device.' : 'EPUB needed on this device.';
@@ -491,15 +496,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const renderBook = (b: Book) => (
             <View key={b.id} style={viewMode === 'grid' ? { width: cardWidth } : { width: '100%' }}>
               <Pressable
-                onPress={() => selecting ? toggleSelection(b.id) : onSelectBook(b.id)}
-                onLongPress={() => selectBook(b.id)}
+                onPress={() => selecting ? toggleSelection(`book:${b.id}`) : onSelectBook(b.id)}
+                onLongPress={() => selectBook(`book:${b.id}`)}
                 delayLongPress={400}
                 accessibilityRole={selecting ? 'checkbox' : 'button'}
-                accessibilityState={selecting ? { checked: selectedIds.has(b.id) } : undefined}
+                accessibilityState={selecting ? { checked: selectedIds.has(`book:${b.id}`) } : undefined}
                 accessibilityLabel={`${b.title} by ${b.author}. ${libraryBookStatus(b)}. ${textStatus(b.id)}`}
                 accessibilityHint={selecting ? 'Select or deselect this book' : 'Open book details'}
                 accessibilityActions={[{ name: 'longpress', label: selecting ? 'Toggle book selection' : 'Select book' }]}
-                onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress') selectBook(b.id); }}
+                onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress') selectBook(`book:${b.id}`); }}
                 style={viewMode === 'grid' ? undefined : [styles.libraryListCard, { paddingRight: 60 }]}
               >
                 <BookCover
@@ -522,8 +527,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       : undefined
                   }
                 />
-                {selecting && <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionMark, selectedIds.has(b.id) && styles.selectionMarkChecked]}>
-                  {selectedIds.has(b.id) && <Icon name="check" size={18} color={colors.onPrimaryContainer} />}
+                {selecting && <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionMark, selectedIds.has(`book:${b.id}`) && styles.selectionMarkChecked]}>
+                  {selectedIds.has(`book:${b.id}`) && <Icon name="check" size={18} color={colors.onPrimaryContainer} />}
                 </View>}
                 <View style={viewMode === 'list' ? styles.libraryListCopy : undefined}>
                   <Text style={[viewMode === 'grid' ? styles.shelfTitle : styles.cardTitle, viewMode === 'grid' && columns === 3 && shelfStyles.denseTitle]} numberOfLines={2} ellipsizeMode="tail">{b.title}</Text>
@@ -549,18 +554,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   );
   const renderRecovery = (recovery: LibraryRecoveryBook) => {
             const isReimporting = reimportingId === recovery.id;
+            const key = `recovery:${recovery.id}`;
+            const disabled = selecting ? libraryStatus !== 'ready' : !canImport;
             return (
+              <View key={key} style={viewMode === 'grid' ? { width: cardWidth } : { width: '100%' }}>
               <Pressable
-                key={`recovery-${recovery.id}`}
-                onPress={() => void handleReimportRecovery(recovery)}
-                disabled={!canImport || selecting}
+                onPress={() => { if (disabled) return; if (selecting) toggleSelection(key); else void handleReimportRecovery(recovery); }}
+                onLongPress={() => { if (canImport) selectBook(key); }}
+                delayLongPress={400}
+                disabled={disabled}
                 style={[
-                  viewMode === 'grid' ? { width: cardWidth } : styles.libraryListCard,
+                  viewMode === 'grid' ? undefined : [styles.libraryListCard, { paddingRight: 60 }],
                   { opacity: reimportingId && !isReimporting ? 0.55 : 1 },
                 ]}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !canImport || selecting, busy: isReimporting }}
-                accessibilityLabel={`Re-import ${recovery.title} from a local EPUB`}
+                accessibilityRole={selecting ? 'checkbox' : 'button'}
+                accessibilityState={{ disabled, busy: isReimporting, ...(selecting ? { checked: selectedIds.has(key) } : {}) }}
+                accessibilityLabel={selecting ? `${recovery.title} by ${recovery.author}. Needs re-import.` : `Re-import ${recovery.title} from a local EPUB`}
+                accessibilityHint={selecting ? 'Select or deselect this book' : 'Choose the original EPUB. Hold to select for removal.'}
+                accessibilityActions={[{ name: 'longpress', label: selecting ? 'Toggle book selection' : 'Select book' }]}
+                onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress' && canImport) selectBook(key); }}
               >
                 <View style={viewMode === 'list' ? styles.libraryListCover : undefined}>
                   <BookCover
@@ -613,7 +625,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </>
                   ) : null}
                 </View>
+                {selecting && <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionMark, selectedIds.has(key) && styles.selectionMarkChecked]}>
+                  {selectedIds.has(key) && <Icon name="check" size={18} color={colors.onPrimaryContainer} />}
+                </View>}
               </Pressable>
+              {!selecting && <Pressable onPress={() => { if (canImport) setRemovingSelection([{ id: recovery.id, key, title: recovery.title, kind: 'recovery' }]); }} disabled={!canImport}
+                accessibilityRole="button" accessibilityLabel={`Remove re-import entry ${recovery.title}`} accessibilityState={{ disabled: !canImport }}
+                style={[styles.recoveryRemoveTarget, !canImport && { opacity: 0.4 }]}>
+                <View pointerEvents="none" style={styles.shelfEditFace}><Icon name="delete_outline" size={16} color={colors.muted} /></View>
+              </Pressable>}
+              </View>
             );
   };
   const entries = [
@@ -630,8 +651,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <View style={styles.selectionBar}>
         <Pressable onPress={() => setSelection(null)} accessibilityRole="button" accessibilityLabel="Exit book selection" style={styles.smallAction}><Icon name="close" size={22} color={colors.onSurface} /></Pressable>
         <Text accessibilityLiveRegion="polite" style={styles.selectionCount}>{selectedBooks.length} selected</Text>
-        <Pressable onPress={() => setSelection(current => allShownSelected ? (current ?? []).filter(id => !visible.some(book => book.id === id)) : [...new Set([...(current ?? []), ...visible.map(book => book.id)])])}
-          disabled={!visible.length} accessibilityRole="button" accessibilityLabel={allShownSelected ? 'Deselect all shown books' : 'Select all shown books'} accessibilityState={{ disabled: !visible.length }} style={styles.selectionAction}>
+        <Pressable onPress={() => setSelection(current => allShownSelected ? (current ?? []).filter(key => !shownKeys.includes(key)) : [...new Set([...(current ?? []), ...shownKeys])])}
+          disabled={!shownKeys.length} accessibilityRole="button" accessibilityLabel={allShownSelected ? 'Deselect all shown books' : 'Select all shown books'} accessibilityState={{ disabled: !shownKeys.length }} style={styles.selectionAction}>
           <Text style={styles.selectionActionText}>{allShownSelected ? 'Deselect shown' : 'Select shown'}</Text>
         </Pressable>
         <Pressable onPress={() => { if (selectedBooks.length) setRemovingSelection(selectedBooks); }} disabled={!selectedBooks.length}
@@ -1132,6 +1153,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     backgroundColor: colors.primaryFixed,
   },
   importText: { ...type.labelMd, color: colors.primary, flexShrink: 1, textAlign: 'center' },
+  recoveryRemoveTarget: { position: 'absolute', top: 0, right: 0, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   reimportBadge: {
     position: 'absolute',
     left: 8,
