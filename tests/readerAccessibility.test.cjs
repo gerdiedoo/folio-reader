@@ -2767,8 +2767,11 @@ test('Library and other headers keep their bundled offline mark and named Librar
   labelled(root, 'Folio Library').onPress(); assert.deepEqual(selected, ['library']);
   const other = h.render(Header, { ...props, activeTab: 'notebook' });
   const mark = elements(other).find(node => node.props?.testID === 'folio-header-mark');
-  assert.ok(mark); assert.equal(mark.type, 'Image'); assert.equal(mark.props.source.bundledAsset, path.resolve(__dirname, '../assets/folio-logo.png'));
-  assert.equal(fs.existsSync(mark.props.source.bundledAsset), true); assert.equal(mark.props.accessible, false);
+  assert.ok(mark); assert.equal(mark.props.viewBox, '22 20 28 31'); assert.equal(mark.props.accessible, false);
+  const original = fs.readFileSync(path.resolve(__dirname, '../assets/folio-logo.svg'), 'utf8');
+  const originalPaths = [...original.matchAll(/<path d="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(elements(mark).filter(node => node.type === 'Path').map(node => node.props.d), originalPaths);
+  assert.equal(elements(mark).some(node => node.type === 'Image' || node.type === 'Rect'), false);
 });
 
 test('Library rows are virtualized and loading a book keeps its details and blocks duplicate opens', () => {
@@ -3304,7 +3307,10 @@ test('header mark has no fixed white tile and cover UI badges use each active pa
     palette = createPalette(theme);
     const header = h.render(Header, { activeTab:'library', onTabChange(){},onOpenSearch(){},onOpenProfile(){} });
     const mark = elements(header).find(node => node.props?.testID === 'folio-header-mark');
-    assert.equal(flatStyle(mark.props.style).backgroundColor, 'transparent'); assert.equal(flatStyle(mark.props.style).tintColor, palette.onSurface);
+    assert.equal(flatStyle(mark.props.style).backgroundColor, 'transparent'); assert.equal(flatStyle(mark.props.style).tintColor, undefined);
+    const paths = elements(mark).filter(node => node.type === 'Path');
+    assert.deepEqual(paths.map(node => node.props.fill), [palette.onSurface, '#C6532B', palette.onSurface]);
+    assert.equal(mark.props.width, 32); assert.equal(mark.props.height, 32);
     // Separate hook scope for the independently mounted cover component.
     const coverHarness = harness({ moduleMocks: { '../AppTheme': { useAppTheme: () => palette }, 'expo-linear-gradient': { LinearGradient:'LinearGradient' } } });
     const Cover = coverHarness.load('../src/components/BookCover.tsx').BookCover;
