@@ -393,6 +393,20 @@ def check_reader_themes():
     tap('Back to Library');set_theme('Parchment');tap('Library')
     (OUT/'theme-check.json').write_text(json.dumps({'passed':True,'charcoal':charcoal,'sepia':sepia},indent=2))
 
+def search_library(query):
+    # Library deliberately restores its saved query after remounting/restarting.
+    # Reuse an exact match; explicitly clear a different query before typing once.
+    field='Search Library by title or author'
+    tap('Search Library');tap(field)
+    node=focused_field(field)
+    current=node.get('text','')
+    if current==query:
+        field_text(field,query);return
+    if current and current!=node.get('hint',''):
+        tap('Clear Library search')
+        focused_field(field)
+    type_text(field,query)
+
 def check_reimport_removal():
     # Seed only synthetic metadata in the disposable emulator's Guest space.
     # All removals go through the installed app, its confirmation, and journal.
@@ -415,8 +429,7 @@ def check_reimport_removal():
     finally:db.close()
     adb('shell','rm','-f',device_db+'-wal',device_db+'-shm')
     adb('push',str(dbfile),device_db);adb('shell','chown',owner,device_db);adb('shell','chmod','600',device_db)
-    launch();find('Folio Library');tap('Search Library');tap('Search Library by title or author')
-    focused_field('Search Library by title or author');type_text('Search Library by title or author','Recovery fixture')
+    launch();find('Folio Library');search_library('Recovery fixture')
     adb('shell','input','keyevent','KEYCODE_BACK')
     tap('Remove re-import entry '+names[0]);tap('Remove '+names[0]+' from Library');tap('Open Library')
     # Confirm durable removal before selecting the second entry after restart.
@@ -425,8 +438,7 @@ def check_reimport_removal():
     try:saved=json.loads(db.execute('select value from catalystLocalStorage where key=?',(key,)).fetchone()[0])
     finally:db.close()
     assert saved==entries[1:], 'Single re-import removal did not survive restarting Folio'
-    tap('Search Library');tap('Search Library by title or author');focused_field('Search Library by title or author')
-    type_text('Search Library by title or author','Recovery fixture');adb('shell','input','keyevent','KEYCODE_BACK')
+    search_library('Recovery fixture');adb('shell','input','keyevent','KEYCODE_BACK')
     node=find('Re-import '+names[1]+' from a local EPUB')
     x1,y1,x2,y2=map(int,re.findall(r'\d+',node.get('bounds','')))
     adb('shell','input','swipe',str((x1+x2)//2),str((y1+y2)//2),str((x1+x2)//2),str((y1+y2)//2),'650')
