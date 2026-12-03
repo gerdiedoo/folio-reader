@@ -21,6 +21,8 @@ import { browseLibrary, continueReadingBook, hasReadingHistory, libraryBookStatu
 import { libraryViewPreferences, type LibraryViewPreferences } from '../lib/libraryViewPreferences';
 import { bookShelfLayout } from '../lib/bookShelfLayout';
 import { bookMetadata, coverImageUrl, normalizeCoverTint, type BookCoverDraft, type CoverSaveResult } from '../lib/bookCover';
+import { useIncomingEpub } from '../lib/useIncomingEpub';
+import { IncomingEpubStatus } from './IncomingEpubStatus';
 import type { BookRemovalResult } from '../lib/bookRemoval';
 import { parseEpubFile } from '../lib/epubParser';
 import type { LocalStore } from '../lib/localStore';
@@ -38,7 +40,10 @@ import { ModalShell } from './ui/ModalShell';
 import { ProgressBar } from './ui/ProgressBar';
 import { renderShelfChip, renderShelfSort, renderShelfViewOptions, shelfStyles } from './ui/ShelfControls';
 
+import type { EpubSourceControls } from '../lib/epubSourcePreferences';
+
 interface LibraryViewProps {
+  sourceSettings?: EpubSourceControls;
   visible?: boolean;
   searchRequest?: number;
   onSearchRequestHandled?: () => void;
@@ -56,6 +61,8 @@ interface LibraryViewProps {
   onOpenBook: (bookId: string) => void;
   onSelectBook: (bookId: string | null) => void;
   onAddEpubBook: (book: Book, pages: BookContentPage[]) => Promise<void>;
+  onIncomingBookSaved?: (bookId: string) => void;
+  incomingPaused?: boolean;
   onPrepareReadingCopy?: (book: Book) => Promise<void>;
   onSetBookFinished?: (id: string, finished: boolean) => Promise<boolean>;
   onRestoreImportedProgress: (book: Book, pages: BookContentPage[]) => Promise<Book>;
@@ -105,7 +112,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   visible: isVisible = true,
   searchRequest = 0,
   onSearchRequestHandled,
-  storage,
+  storage, sourceSettings,
   bookmarkCount = 0, onOpenBookmarks,
   books,
   availableBookIds,
@@ -117,7 +124,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   globalCoverStyle,
   onOpenBook,
   onSelectBook,
-  onAddEpubBook, onSetBookFinished, onPrepareReadingCopy,
+  onAddEpubBook, onSetBookFinished, onPrepareReadingCopy, onIncomingBookSaved, incomingPaused = false,
   onRestoreImportedProgress,
   onReimportRecoveryBook,
   onUpdateBookCover,
@@ -240,7 +247,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const filtered = Boolean(query.trim()) || filter !== 'all';
   const resetFilters = () => { setQuery(''); setFilter('all'); };
   const textStatus = (id: string) => libraryStatus === 'loading' ? 'Checking saved text.' : libraryStatus === 'error' ? 'Saved text could not be checked.' : available.has(id) ? 'Text saved on this device.' : 'EPUB needed on this device.';
-  const canImport = libraryStatus === 'ready' && !importing && !reimportingId;
   const addToLibrary = async (book: Book, pages: BookContentPage[]) => {
     book = { ...book, addedAt: book.addedAt || new Date().toISOString() };
     await onAddEpubBook(book, pages);
@@ -250,6 +256,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setSelection(null);
   };
   const downloads = useBookDownloads(storage, books, addToLibrary, libraryStatus === 'ready');
+  const incoming = useIncomingEpub({
+    storage, enabled: libraryStatus === 'ready' && !incomingPaused && !importing && !reimportingId && !editing && !removingBook && !removingSelection,
+    commit: addToLibrary, restore: onRestoreImportedProgress,
+    onStart: () => { setBrowseOpen(false); showToast('Adding shared EPUB to your Library…'); },
+    onSaved: id => { if (isVisible) { if (onIncomingBookSaved) onIncomingBookSaved(id); else onSelectBook(id); } },
+    showToast,
+  });
+  const canImport = libraryStatus === 'ready' && !importing && !reimportingId && !incoming?.busy;
   const readingTime = readingGoal.minutesReadToday;
   const readingTimeLabel =
     readingTime >= 60
@@ -321,6 +335,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         contentContainerStyle={[styles.detailsPageContent, { paddingBottom: NAV_SPACE + bottomInset }]}
         showsVerticalScrollIndicator={false}
       >
+        <IncomingEpubStatus state={incoming} />
         <View style={styles.detailsHero}>
           <BookCover
             book={selectedBook}
@@ -354,7 +369,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           accessibilityState={{ disabled: !canRead || openingBookId === selectedBook.id, ...(openingBookId === selectedBook.id ? { busy: true } : {}) }}
           style={[styles.detailsReadButton, !canRead && { opacity: 0.55 }]}
         >
-          <Icon name="menu_book" size={19} color={colors.white} />
+          <Icon name="menu_book" size={19} color={colors.onPrimaryContainer} />
           <Text style={styles.detailsReadButtonText}>
             {openingBookId === selectedBook.id ? 'Opening…' : !canRead ? (libraryStatus === 'loading' ? 'Checking saved text…' : 'Text unavailable on this device')
               : isBookFinished(selectedBook) ? 'Open book'
@@ -508,7 +523,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }
                 />
                 {selecting && <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.selectionMark, selectedIds.has(b.id) && styles.selectionMarkChecked]}>
-                  {selectedIds.has(b.id) && <Icon name="check" size={18} color={colors.white} />}
+                  {selectedIds.has(b.id) && <Icon name="check" size={18} color={colors.onPrimaryContainer} />}
                 </View>}
                 <View style={viewMode === 'list' ? styles.libraryListCopy : undefined}>
                   <Text style={[viewMode === 'grid' ? styles.shelfTitle : styles.cardTitle, viewMode === 'grid' && columns === 3 && shelfStyles.denseTitle]} numberOfLines={2} ellipsizeMode="tail">{b.title}</Text>
@@ -525,8 +540,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <Pressable onPress={() => { if (libraryStatus === 'ready') setEditing(b); }} disabled={libraryStatus !== 'ready'}
                   accessibilityRole="button" accessibilityLabel={`Edit book ${b.title}`} accessibilityState={{ disabled: libraryStatus !== 'ready' }}
                   style={viewMode === 'grid' ? styles.shelfEditTarget : styles.editBookAction}>
-                  <View pointerEvents="none" style={[styles.shelfEditFace, viewMode === 'list' && { backgroundColor: colors.surfaceContainer }]}>
-                    <Icon name="edit" size={16} color={viewMode === 'grid' ? '#605e5a' : colors.muted} />
+                  <View pointerEvents="none" style={styles.shelfEditFace}>
+                    <Icon name="edit" size={16} color={colors.muted} />
                   </View>
                 </Pressable>
               </View>}
@@ -569,10 +584,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <Icon
                         name={isReimporting ? 'sync' : 'upload_file'}
                         size={13}
-                        color={colors.white}
+                        color={colors.onPrimaryContainer}
                         spin={isReimporting}
                       />
-                      <Text style={[styles.reimportBadgeText, { color: colors.white }]}>
+                      <Text style={[styles.reimportBadgeText, { color: colors.onPrimaryContainer }]}>
                         {isReimporting ? 'Importing' : 'Re-import'}
                       </Text>
                     </View>
@@ -588,10 +603,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         <Icon
                           name={isReimporting ? 'sync' : 'upload_file'}
                           size={13}
-                          color={colors.white}
+                          color={colors.onPrimaryContainer}
                           spin={isReimporting}
                         />
-                        <Text style={[styles.reimportBadgeText, { color: colors.white }]}>
+                        <Text style={[styles.reimportBadgeText, { color: colors.onPrimaryContainer }]}>
                           {isReimporting ? 'Importing' : 'Re-import'}
                         </Text>
                       </View>
@@ -650,6 +665,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         {item.map(entry => entry.book ? renderBook(entry.book) : renderRecovery(entry.recovery!))}
       </View>}
       ListHeaderComponent={<View style={styles.collectionHeader}>
+      <IncomingEpubStatus state={incoming} />
       {libraryStatus !== 'ready' && (
         <View style={styles.statusCard}>
           <Text accessibilityRole={libraryStatus === 'error' ? 'alert' : undefined} accessibilityLiveRegion="polite" style={styles.statusText}>
@@ -775,7 +791,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     </View>
       {browseOpen && (
         <BrowseBooksScreen
-          storage={storage}
+          storage={storage} sourceSettings={sourceSettings}
           books={books}
           availableBookIds={availableBookIds}
           viewMode={browseViewMode}
@@ -1008,7 +1024,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
   selectionRemoveText: { ...type.labelSm, color: colors.danger },
   selectionHint: { ...type.bodySm, color: colors.muted, paddingHorizontal: 8, paddingBottom: 4 },
   selectionMark: { position: 'absolute', top: 8, left: 8, width: 28, height: 28, borderRadius: 7, borderWidth: 2, borderColor: colors.onSurfaceVariant, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  selectionMarkChecked: { borderColor: colors.primary, backgroundColor: colors.primary },
+  selectionMarkChecked: { borderColor: colors.primary, backgroundColor: colors.primaryContainer },
   librarySearch: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceContainer, borderRadius: 12, paddingLeft: 12 },
   librarySearchInput: { ...type.bodyMd, flex: 1, color: colors.onSurface, minHeight: 48, paddingVertical: 8 },
   smallAction: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
@@ -1192,7 +1208,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.primaryContainer,
   },
-  detailsReadButtonText: { ...type.labelLg, color: colors.white },
+  detailsReadButtonText: { ...type.labelLg, color: colors.onPrimaryContainer },
 
   chipRow: { gap: 6, paddingRight: 6 },
   toolRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -1210,7 +1226,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, rowGap: 26 },
   coverActions: { position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: 2 / 3, zIndex: 1 },
   shelfEditTarget: { position: 'absolute', right: 4, bottom: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  shelfEditFace: { width: 28, height: 28, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
+  shelfEditFace: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.surfaceContainer, alignItems: 'center', justifyContent: 'center' },
   shelfTitle: { ...shelfStyles.title, color: colors.onSurface },
   shelfAuthor: { ...shelfStyles.author, color: colors.muted },
   list: { gap: 12 },

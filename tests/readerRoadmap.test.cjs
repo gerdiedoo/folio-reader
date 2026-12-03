@@ -164,3 +164,11 @@ test('reading-copy bookmarks retain the canonical storage contract and colliding
  const draft=readingUpgrade(old,next,[joined],[],[],[a,b]);assert.equal(draft.bookmarks.length,1);assert.equal(draft.skipped,1);
  assert.equal(readBookmarks(JSON.stringify(draft.bookmarks)).length,1);assert.equal(a.bookId,'old');assert.equal(b.bookId,'old');
 });
+
+test('cached checked EPUBs respect disabled providers without deleting their saved availability',async()=>{
+ const store=storage(),work={...item('openlibrary-1'),catalogKind:'work'},now=100000;
+ for(const source of ['gutenberg','standard']) await rememberCheckedEditions(store,work,{source,state:'available',editions:[{...item(source),source}]},now);
+ assert.deepEqual((await checkedBooks(store,now+1,['standard']))[0].epubEditions.map(edition=>edition.source),['standard']);
+ assert.deepEqual(await checkedBooks(store,now+1,[]),[]);
+ assert.equal((await checkedBooks(store,now+1))[0].epubEditions.length,2);
+});

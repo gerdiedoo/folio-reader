@@ -3,7 +3,8 @@ node_modules/
 dist/
 web-build/
 *.log
+__pycache__/
 .env
 .env.local
-ios/
-android/
+/ios/
+/android/

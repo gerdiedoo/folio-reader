@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { colors, type } from '../theme';
 import { useAppTheme } from '../AppTheme';
 import { useReducedMotion } from '../MotionPreferences';
@@ -8,7 +9,6 @@ import { TabType } from '../types';
 import { Icon } from './ui/Icon';
 
 export const HEADER_HEIGHT = 64;
-const FOLIO_LOGO = require('../../assets/folio-logo.png');
 
 interface HeaderProps {
   activeTab: TabType;
@@ -104,7 +104,13 @@ export const Header: React.FC<HeaderProps> = ({
 
           {!detailsTitle ? (
             <Pressable onPress={() => onTabChange('library')} accessibilityRole="button" accessibilityLabel="Folio Library" style={styles.brand}>
-              <Image testID="folio-header-mark" source={FOLIO_LOGO} accessible={false} style={styles.logo} resizeMode="contain" />
+              {/* Original bundled SVG paths, cropped to the mark without its old tile.
+                  Color the pages separately so theme changes preserve the bookmark. */}
+              <Svg testID="folio-header-mark" width={32} height={32} viewBox="22 20 28 31" preserveAspectRatio="none" accessible={false} style={styles.logo}>
+                <Path d="M37 21.6734C37 21.6734 40.7792 20.5718 43.2593 20.1822C45.8683 19.7723 50 20.1822 50 20.1822V50.1428C50 50.1428 47.1111 50.0059 43.7407 50.1428C41.2 50.2461 37 51 37 51V21.6734Z" fill={palette.onSurface} />
+                <Path d="M46 32H50V40L46 36.7273V32Z" fill="#C6532B" />
+                <Path d="M35 21.6734C35 21.6734 31.2208 20.5718 28.7407 20.1822C26.1317 19.7723 22 20.1822 22 20.1822V50.1428C22 50.1428 24.8889 50.0059 28.2593 50.1428C30.8 50.2461 35 51 35 51V21.6734Z" fill={palette.onSurface} />
+              </Svg>
               <View style={{ flexShrink: 1 }}>
                 <Text style={[styles.brandLabel, { color: palette.muted }]}>FOLIO</Text>
                 <Text style={[styles.title, { color: palette.onSurface }]} numberOfLines={1}>
@@ -125,7 +131,7 @@ export const Header: React.FC<HeaderProps> = ({
           {!detailsTitle ? (
             <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel="Reader Profile" style={styles.iconBtn}>
               {userAvatar ? (
-                <Image source={{ uri: userAvatar }} style={styles.avatar} />
+                <Image source={{ uri: userAvatar }} style={[styles.avatar, { borderColor: palette.border }]} />
               ) : (
                 <Icon name="account_circle" size={32} color={palette.muted} />
               )}
@@ -168,7 +174,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, minHeight: 48 },
-  logo: { height: 32, width: 32, backgroundColor: '#F7F2E9', borderRadius: 7 },
+  logo: { height: 32, width: 32, backgroundColor: 'transparent' },
   brandLabel: { ...type.labelSm, color: colors.muted, lineHeight: 12, letterSpacing: 1.2 },
   title: { ...type.headlineSm, color: colors.onSurface, lineHeight: 24, marginTop: 2 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 4 },

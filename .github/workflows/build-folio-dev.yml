@@ -12,9 +12,11 @@ on:
       - index.ts
       - src/**
       - plugins/**
+      - modules/**
       - scripts/device-checks/**
       - scripts/report-eas-build-error.cjs
       - scripts/compare-apk-inputs.cjs
+      - scripts/eas-local-build/**
       - supabase/**
       - assets/**
       - package.json
@@ -73,7 +75,7 @@ jobs:
       - name: Check whether application inputs match the compiled APK
         id: matching-apk
         run: |
-          baseline=e41497855abbdc2c8b12a20b7570ce92a879f240
+          baseline=d7ded141ca8fbf6ae481d46dab696befd14ff451
           if git fetch --no-tags --depth=1 origin "$baseline"; then
             if [ "$(node scripts/compare-apk-inputs.cjs "$baseline")" = true ]; then
               echo 'eligible=true' >> "$GITHUB_OUTPUT"
@@ -87,7 +89,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7, Node 24
         with:
           name: folio-dev-apk
-          run-id: 46835473350
+          run-id: 46933014811
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Check Expo token is configured
@@ -111,21 +113,17 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
           }
           JS
-      - name: Set up authenticated EAS CLI
-        if: steps.reused-apk.outcome != 'success'
-        uses: expo/expo-github-action@5273c2136bd09c2a341fe3340d3e767ce5a13015 # v9.0.2
-        with:
-          eas-version: 24.13.0
-          # Install the pinned CLI directly; avoid the unreliable optional cache.
-          eas-cache: false
-          packager: npm
-          token: ${{ secrets.EXPO_TOKEN }}
       - name: Set up Java for the Android build
         if: steps.reused-apk.outcome != 'success'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install locked local EAS build helper
+        if: steps.reused-apk.outcome != 'success'
+        run: |
+          npm ci --prefix scripts/eas-local-build
+          echo "$GITHUB_WORKSPACE/scripts/eas-local-build/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Check the runner Android SDK
         if: steps.reused-apk.outcome != 'success'
         run: |
@@ -137,6 +135,8 @@ jobs:
       - name: Build standalone Android APK on this runner
         if: steps.reused-apk.outcome != 'success'
         env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/scripts/eas-local-build/node_modules/.bin/eas-cli-local-build-plugin
           GRADLE_OPTS: -Dorg.gradle.workers.max=2
           CMAKE_BUILD_PARALLEL_LEVEL: '2'
         run: |
@@ -230,7 +230,7 @@ jobs:
         timeout-minutes: 15
         run: bash scripts/device-checks/start-emulator.sh
       - name: Exercise Android reading and recovery journey
-        timeout-minutes: 15
+        timeout-minutes: 18
         env:
           FOLIO_ANDROID_EVIDENCE: ${{ runner.temp }}/folio-android-evidence
         run: |

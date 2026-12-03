@@ -66,3 +66,13 @@ test('Line restores an ordinal within its source passage and clamps it before th
   for (const offset of [-1, NaN, Infinity, '3']) assert.equal(firstLineWord(chapter, 2, offset), 2);
   assert.equal(firstLineWord(chapter, 88, 3), 0);
 });
+
+test('a chapter boundary inside a passage clips playback while preserving original quote and word offsets', () => {
+ const original = page(1, 'Previous ending.', '1 First light');
+ const next = page(2, 'Chapter one continues.', '2 A different chapter');
+ const chapter = createLineChapter([original, next], { start: { pageNumber: 1, wordOffset: 2 }, end: { pageNumber: 2, wordOffset: 3 } });
+ assert.deepEqual(chapter.words.map(word => word.text), ['1','First','light','Chapter','one','continues.']);
+ assert.equal(chapter.words[0].pageWord, 2); assert.equal(firstLineWord(chapter,1,3), 1);
+ assert.equal(lineQuote(chapter,0).text, '1 First light'); assert.equal(lineQuote(chapter,5).text, 'Chapter one continues.');
+ assert.equal(lineQuote(chapter,0).page, original);
+});

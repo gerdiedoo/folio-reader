@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppPalette, useAppTheme } from '../AppTheme';
 import { F, readerFontFamily, readerPaper, type } from '../theme';
-import { Book, BookContentPage, HighlightEntry, ReadingSettings } from '../types';
+import { Book, BookContentPage, HighlightEntry, ReadingSettings, ReadingPosition } from '../types';
 import { createLineChapter, firstLineWord, linePassage, lineQuote, lineSpeed } from '../lib/lineReader';
 import { sourceAnchorForQuote } from '../lib/sourceAnchors';
 import { Icon } from './ui/Icon';
@@ -12,6 +12,8 @@ interface SingleLineReaderProps {
   book: Book;
   chapterTitle: string;
   chapterPages: BookContentPage[];
+  chapterStart?: ReadingPosition;
+  chapterEnd?: ReadingPosition;
   initialPageNumber: number;
   initialWordOffset?: number;
   onFinishedChapter?: () => void;
@@ -30,6 +32,7 @@ export const SingleLineReader: React.FC<SingleLineReaderProps> = ({
   book,
   chapterTitle,
   chapterPages,
+  chapterStart, chapterEnd,
   initialPageNumber,
   initialWordOffset = 0,
   onPositionChange, onFinishedChapter,
@@ -41,7 +44,7 @@ export const SingleLineReader: React.FC<SingleLineReaderProps> = ({
 }) => {
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const chapter = useMemo(() => createLineChapter(chapterPages), [chapterPages]);
+  const chapter = useMemo(() => createLineChapter(chapterPages, { start: chapterStart, end: chapterEnd }), [chapterPages, chapterStart?.pageNumber, chapterStart?.wordOffset, chapterEnd?.pageNumber, chapterEnd?.wordOffset]);
   const words = useMemo(() => chapter.words.map(word => word.text), [chapter]);
 
   // 'rsvp' = one focus word on a guideline; 'ribbon' = a continuous tape of words
@@ -95,7 +98,7 @@ export const SingleLineReader: React.FC<SingleLineReaderProps> = ({
   const onPositionChangeRef = useRef(onPositionChange);
   onPositionChangeRef.current = onPositionChange;
   useEffect(() => {
-    if (sourcePage) onPositionChangeRef.current(sourcePage, currentIndex - firstLineWord(chapter, sourcePage.pageNumber));
+    if (sourcePage) onPositionChangeRef.current(sourcePage, chapter.words[currentIndex]?.pageWord ?? 0);
   }, [chapter, currentIndex, sourcePage]);
 
   const currentWord = words[currentIndex] || '';
@@ -133,7 +136,7 @@ export const SingleLineReader: React.FC<SingleLineReaderProps> = ({
         anchor: sourceAnchorForQuote(quote.page, quote.text),
         bookId: book.id,
         bookTitle: book.title,
-        chapter: quote.page.chapterTitle,
+        chapter: chapterTitle,
         page: quote.page.pageNumber,
         loc: quote.page.locNumber,
         colorName: 'Amber Crayon',

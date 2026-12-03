@@ -53,3 +53,14 @@ test('legacy and invalid offsets safely select a source passage while empty and 
   assert.equal(displayPageForPosition(segments, { pageNumber: 99, wordOffset: 0 }), -1);
   assert.equal(displayPageForPosition([], { pageNumber: 1 }), -1);
 });
+
+test('restoring decorative section headings preserves all words and the original second-block boundary through reflow',()=>{
+ const source=page(1,Array.from({length:40},(_,i)=>`earlier${i}`).join(' '),'Chapter 1 First light '+Array.from({length:50},(_,i)=>`later${i}`).join(' '));
+ source.rich=[{version:1,kind:'paragraph',text:source.paragraph1,runs:[{text:source.paragraph1}],targets:[]},{version:1,kind:'paragraph',text:source.paragraph2Lead,runs:[{text:source.paragraph2Lead}],targets:[]}];
+ source.sectionStarts=[{block:1,section:{version:1,id:'nav:chapter',title:'Chapter 1: First light',depth:0}}];
+ for(const [lines,chars] of [[4,12],[8,30],[24,80]]){
+  const segments=paginateContent([source],lines,chars);assert.deepEqual(segments.flatMap(segment=>words(segment.page)),words(source));
+  const containing=segments.filter(segment=>segment.startWord<=40&&segment.endWord>40);assert.equal(containing.length,1);
+  assert.equal(displayPageForPosition(segments,{pageNumber:1,wordOffset:40}),segments.indexOf(containing[0]));
+ }
+});

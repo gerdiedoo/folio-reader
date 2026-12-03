@@ -65,7 +65,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
     PanResponder: { create: handlers => ({ panHandlers: handlers }) },
     FlatList: 'FlatList', SectionList: 'SectionList', TextInput: 'TextInput', ActivityIndicator: 'ActivityIndicator',
-    Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android' },
+    Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android', select: options => options[native.Platform.OS] ?? options.default },
     StyleSheet: { create: styles => styles, hairlineWidth: 1 },
     Easing: { linear: x => x },
     Animated: {
@@ -103,6 +103,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' }, performAndroidHapticsAsync: async () => {}, impactAsync: async () => {} },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '../lib/useBookDownloads': { useBookDownloads: () => undefined },
+    '../lib/useIncomingEpub': { useIncomingEpub: () => null },
     '../AppTheme': { useAppTheme: () => palette },
     '../../AppTheme': { useAppTheme: () => palette },
     '../MotionPreferences': { useReducedMotion: () => reducedMotion },
@@ -242,7 +243,7 @@ test('contents exposes chapter names, current selection and a named close action
     chapters: [{ number: '1', title: 'Arrival', startIndex: 0, pageCount: 3 }, { number: '2', title: 'The Garden', startIndex: 3, pageCount: 4 }],
     currentIndex: 1, onSelect: i => selected.push(i), onClose: () => { closed = true; },
   });
-  const chapter = labelled(root, 'Chapter 2: The Garden, starts at page 4');
+  const chapter = labelled(root, 'The Garden');
   assert.equal(chapter.accessibilityRole, 'button');
   assert.deepEqual(chapter.accessibilityState, { selected: true });
   chapter.onPress();
@@ -1482,7 +1483,7 @@ test('Return to pages immediately pauses Line while the reading-mode save is pen
   h.unmount();
 });
 
-function scrollingReader(extra = {}) {
+function scrollingReader(extra = {}, moduleMocks = {}) {
   const h = harness({ runEffects: true, moduleMocks: {
     'expo-clipboard': { setStringAsync: async () => {} },
     './BookmarkSheet': { BookmarkSheet: 'BookmarkSheet' },
@@ -1491,6 +1492,7 @@ function scrollingReader(extra = {}) {
     './ReaderNavigator': { ChapterSheet: 'ChapterSheet', ScrubBar: 'ScrubBar' },
     './SingleLineReader': { SingleLineReader: 'SingleLineReader' },
     './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
+    ...moduleMocks,
   } });
   const { ReaderView } = h.load('../src/components/ReaderView.tsx');
   const { INITIAL_SETTINGS } = h.load('../src/data/initialData.ts');
@@ -2765,8 +2767,11 @@ test('Library and other headers keep their bundled offline mark and named Librar
   labelled(root, 'Folio Library').onPress(); assert.deepEqual(selected, ['library']);
   const other = h.render(Header, { ...props, activeTab: 'notebook' });
   const mark = elements(other).find(node => node.props?.testID === 'folio-header-mark');
-  assert.ok(mark); assert.equal(mark.type, 'Image'); assert.equal(mark.props.source.bundledAsset, path.resolve(__dirname, '../assets/folio-logo.png'));
-  assert.equal(fs.existsSync(mark.props.source.bundledAsset), true); assert.equal(mark.props.accessible, false);
+  assert.ok(mark); assert.equal(mark.props.viewBox, '22 20 28 31'); assert.equal(mark.props.accessible, false);
+  const original = fs.readFileSync(path.resolve(__dirname, '../assets/folio-logo.svg'), 'utf8');
+  const originalPaths = [...original.matchAll(/<path d="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(elements(mark).filter(node => node.type === 'Path').map(node => node.props.d), originalPaths);
+  assert.equal(elements(mark).some(node => node.type === 'Image' || node.type === 'Rect'), false);
 });
 
 test('Library rows are virtualized and loading a book keeps its details and blocks duplicate opens', () => {
@@ -3268,4 +3273,200 @@ test('book editor rejects an empty title before saving, and cancelling never sub
   await labelled(f.root(), 'Save book changes').onPress(); const root = f.render();
   assert.equal(saved, 0); assert.match(elements(root).find(node => node.props?.accessibilityRole === 'alert').props.children, /Enter a title/);
   labelled(root, 'Cancel book changes').onPress(); assert.equal(closed, 1); assert.equal(saved, 0); f.h.unmount();
+});
+
+
+function flatStyle(value) { return Object.assign({}, ...(Array.isArray(value) ? value.flat(Infinity).filter(Boolean) : [value || {}])); }
+
+test('reader chrome follows live paper-theme changes including mode row, labels, drawers and footer', () => {
+  const seed = harness(), { createPalette } = seed.load('../src/AppTheme.tsx');
+  let palette = createPalette('parchment');
+  const f = scrollingReader({}, { '../AppTheme': { useAppTheme: () => palette } });
+  for (const theme of ['parchment','sepia','white','charcoal','parchment']) {
+    palette = createPalette(theme); f.change({ settings: { ...f.props().settings, theme } });
+    const root = f.root(), button = labelled(root, 'Scroll reading mode');
+    const row = elements(root).find(node => node.type === 'View' && Array.isArray(node.props?.children) && node.props.children.some(child => child?.props?.accessibilityLabel === 'Scroll reading mode'));
+    assert.equal(flatStyle(row.props.style).backgroundColor, palette.surfaceContainer);
+    assert.equal(flatStyle(button.style).backgroundColor, palette.primaryContainer);
+    assert.ok(elements(button.children).filter(node => node.type === 'Text').every(node => flatStyle(node.props.style).color === palette.onPrimaryContainer));
+    const title = elements(root).find(node => node.type === 'Text' && node.props.children === 'Read me');
+    assert.equal(flatStyle(title.props.style).color, palette.onSurface);
+    const footer = elements(root).find(node => node.type === 'Text' && Array.isArray(node.props.children) && node.props.children.includes('Loc '));
+    assert.ok(footer); assert.equal(flatStyle(footer.props.style).color, palette.muted);
+  }
+  f.h.unmount(); seed.unmount();
+});
+
+test('header mark has no fixed white tile and cover UI badges use each active palette', () => {
+  const seed = harness(), { createPalette } = seed.load('../src/AppTheme.tsx');
+  let palette = createPalette('parchment');
+  const h = harness({ moduleMocks: { '../AppTheme': { useAppTheme: () => palette }, 'expo-linear-gradient': { LinearGradient: 'LinearGradient' } } });
+  const { Header } = h.load('../src/components/Header.tsx');
+  const { BookCover } = h.load('../src/components/BookCover.tsx');
+  for (const theme of ['parchment','white','sepia','charcoal']) {
+    palette = createPalette(theme);
+    const header = h.render(Header, { activeTab:'library', onTabChange(){},onOpenSearch(){},onOpenProfile(){} });
+    const mark = elements(header).find(node => node.props?.testID === 'folio-header-mark');
+    assert.equal(flatStyle(mark.props.style).backgroundColor, 'transparent'); assert.equal(flatStyle(mark.props.style).tintColor, undefined);
+    const paths = elements(mark).filter(node => node.type === 'Path');
+    assert.deepEqual(paths.map(node => node.props.fill), [palette.onSurface, '#C6532B', palette.onSurface]);
+    assert.equal(mark.props.width, 32); assert.equal(mark.props.height, 32);
+    // Separate hook scope for the independently mounted cover component.
+    const coverHarness = harness({ moduleMocks: { '../AppTheme': { useAppTheme: () => palette }, 'expo-linear-gradient': { LinearGradient:'LinearGradient' } } });
+    const Cover = coverHarness.load('../src/components/BookCover.tsx').BookCover;
+    const cover = coverHarness.render(Cover, { book:{title:'Book',author:'Writer',coverUrl:'',coverAlt:'Cover'}, style:'image', inLibrary:true, badge:{kind:'percent',value:32} });
+    const owned = elements(cover).find(node => node.props?.accessibilityLabel === 'In your library');
+    assert.equal(flatStyle(owned.props.style).backgroundColor, palette.surface);
+    const badge = elements(cover).find(node => node.type === 'View' && elements(node.props.children).some(child => child.type === 'Text' && child.props.children?.includes?.('%')));
+    assert.ok(elements(cover).some(node => node.type === 'Text' && flatStyle(node.props.style).color === palette.onSurface));
+    coverHarness.unmount();
+  }
+  h.unmount(); seed.unmount();
+});
+
+test('external catalog action opens the book query once and reports browser launch failures without changing Library', async () => {
+  let resolve, calls = [], closed = false;
+  const h = harness({ runEffects:true });
+  h.native.Linking = { openURL: url => { calls.push(url); return new Promise((yes,no) => { resolve = no; }); } };
+  const { ExternalBookSearch } = h.load('../src/components/ExternalBookSearch.tsx');
+  const props = { book:{ title:'Sea & Stars',author:'A Writer' } };
+  let root = h.render(ExternalBookSearch, props);
+  labelled(root, 'Search Anna’s Archive for Sea & Stars').onPress(); labelled(root, 'Search Anna’s Archive for Sea & Stars').onPress();
+  assert.equal(calls.length,1); assert.equal(new URL(calls[0]).searchParams.get('q'),'Sea & Stars A Writer');
+  resolve(Error('No browser')); await flushJobs(); root = h.render(ExternalBookSearch,props);
+  assert.match(elements(root).find(node => node.props?.accessibilityRole==='alert').props.children,/browser could not be opened/);
+  h.unmount();
+});
+
+test('the saved search address controls book queries, and opening another address does not save it', async () => {
+ let stored=null;const calls=[];
+ const storage={loadJSONStrict:async()=>stored,saveJSONStrict:async(_,value)=>{stored=value;}};
+ const h=harness({runEffects:true});h.native.Linking={openURL:async url=>{calls.push(url);}};
+ const {ExternalBookSearch}=h.load('../src/components/ExternalBookSearch.tsx');
+ const props={book:{title:'A Book',author:'A Writer'},storage};
+ let root=h.render(ExternalBookSearch,props);await flushJobs();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Use annas-archive.org').onPress();root=h.render(ExternalBookSearch,props);
+ await labelled(root,'Save search address').onPress();await flushJobs();root=h.render(ExternalBookSearch,props);
+ assert.equal(stored,'https://annas-archive.org');
+ labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(calls[0]).origin,stored);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Anna’s Archive site address').onChangeText('https://other.example.org/');root=h.render(ExternalBookSearch,props);
+ labelled(root,'Open search site in browser').onPress();await flushJobs();assert.equal(calls.at(-1),'https://other.example.org');
+ labelled(root,'Cancel search address changes').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(calls.at(-1)).origin,'https://annas-archive.org');
+ assert.equal(stored,'https://annas-archive.org');h.unmount();
+});
+test('a search-address save failure retains the draft and exposes retry without replacing the active address', async () => {
+ let stored='https://annasarchive.io',fail=true;
+ const storage={loadJSONStrict:async()=>stored,saveJSONStrict:async(_,value)=>{if(fail)throw Error('Storage unavailable');stored=value;}};
+ const h=harness({runEffects:true});const {ExternalBookSearch}=h.load('../src/components/ExternalBookSearch.tsx');
+ const props={book:{title:'A Book',author:'A Writer'},storage};let root=h.render(ExternalBookSearch,props);await flushJobs();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
+ labelled(root,'Anna’s Archive site address').onChangeText('https://chosen.example.org');root=h.render(ExternalBookSearch,props);
+ labelled(root,'Save search address').onPress();await flushJobs();root=h.render(ExternalBookSearch,props);
+ assert.equal(labelled(root,'Anna’s Archive site address').value,'https://chosen.example.org');assert.equal(stored,'https://annasarchive.io');
+ assert.match(elements(root).find(node=>node.props?.accessibilityRole==='alert').props.children,/Storage unavailable/);
+ fail=false;labelled(root,'Save search address').onPress();await flushJobs();h.render(ExternalBookSearch,props);assert.equal(stored,'https://chosen.example.org');h.unmount();
+});
+test('structured book headings stay original and Contents can jump to a chapter in the second source block', () => {
+ const contents={version:1,id:'toc',title:'Contents',depth:0},chapter={version:1,id:'chapter-one',title:'Chapter 1: First light',depth:0};
+ const rich=(kind,text)=>({version:1,kind,text,runs:[{text}],targets:[]});
+ const first={...page(1,'Previous ending.'),dropCap:'',paragraph2Lead:'',highlightedText:'1 First light',paragraph2Rest:'',
+  chapterNumber:'CHAPTER 9',chapterTitle:'Contents',section:contents,sectionStarts:[{block:0,section:contents},{block:1,section:chapter}],
+  rich:[rich('paragraph','Previous ending.'),rich('heading','1 First light')]};
+ const second={...page(2,'A chapter paragraph.'),section:chapter,sectionStarts:[],rich:[rich('paragraph','A chapter paragraph.')]};
+ const f=scrollingReader({customPages:[first,second],currentBook:{id:'reading-book',title:'Read me',currentPage:1,totalPages:2}});
+ labelled(f.root(),'Contents').onPress();f.render();const sheet=elements(f.root()).find(node=>node.type==='ChapterSheet').props;
+ assert.equal(sheet.chapters[1].title,chapter.title);assert.equal(sheet.chapters[1].wordOffset,2);
+ sheet.onSelect(0,2);f.settle();f.viewport(400,2000);f.measure(1,24,1200);
+ const row=f.list().renderItem({item:first,index:0});row.props.onBlockLines(1,0,[{word:0,y:0,height:24}]);row.props.onBlockLines(1,1,[{word:2,y:350,height:24}]);
+ assert.equal(f.restored.at(-1).offset,374);
+ const renderBlock=typeof row.type==='function'?row.type:row.type.type;
+ const body=renderBlock(row.props);assert.ok(!elements(body).some(node=>node.type==='Text'&&node.props.children==='CHAPTER 9'));
+ f.h.unmount();assert.equal(f.positions.at(-1).position.wordOffset,2);
+});
+
+test('Edit book resolves to a pencil glyph bundled in the installed native icon font',()=>{
+ const h=harness(),{Icon}=h.load('../src/components/ui/Icon.tsx');
+ const root=h.render(Icon,{name:'edit',size:18});
+ const glyph=elements(root).find(node=>node.type==='MaterialIcons');assert.equal(glyph.props.name,'edit');
+ const font=require('@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialIcons.json');assert.ok(font[glyph.props.name]);
+});
+test('source preferences pause checks until loaded and saved; failed writes require a successful reload',async()=>{
+ let saved={version:1,enabled:['standard']},fail=false,finish;
+ const storage={loadJSONStrict:async()=>structuredClone(saved),saveJSONStrict:async(_,value)=>{if(fail)throw Error('Full');await new Promise(resolve=>{finish=()=>{saved=value;resolve();};});}};
+ const h=harness({runEffects:true}),{useEpubSourcePreferences}=h.load('../src/lib/useEpubSourcePreferences.ts');
+ const render=()=>h.render(()=>useEpubSourcePreferences(storage));
+ assert.equal(render().status,'loading');await flushNative();let sources=render();assert.deepEqual(sources.enabled,['standard']);assert.equal(sources.status,'ready');
+ const pending=sources.toggle('gutenberg',true);sources=render();assert.equal(sources.status,'loading');assert.equal(sources.saving,true);assert.equal(await sources.toggle('archive',true),false);
+ finish();assert.equal(await pending,true);sources=render();assert.deepEqual(sources.enabled,['gutenberg','standard']);assert.equal(sources.status,'ready');
+ fail=true;assert.equal(await sources.toggle('standard',false),false);sources=render();assert.equal(sources.status,'error');assert.ok(sources.error);assert.equal(await sources.toggle('archive',true),false);
+ sources.retry();render();await flushNative();sources=render();assert.equal(sources.status,'ready');assert.deepEqual(sources.enabled,['gutenberg','standard']);h.unmount();
+});
+test('book details check only enabled sources, ignore unrelated Google key changes and allow all checks to be off',async()=>{
+ const f=epubSourcesHarness(null,{sourceSettings:{status:'ready',enabled:['standard']}});
+ f.render();await flushNative();let root=f.render();assert.deepEqual(f.calls.map(call=>call.source),['standard']);assert.ok(labelled(root,'Retry EPUB check for standard'));
+ assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Retry EPUB check for gutenberg'),false);
+ f.props.googleKey='changed-key';f.props.keyLoading=true;f.render();await flushNative();assert.equal(f.calls.length,1);
+ f.props.sourceSettings={status:'ready',enabled:[]};f.render();await flushNative();root=f.render();assert.match(renderedText(root),/EPUB checks are off/);assert.equal(f.calls.length,1);f.h.unmount();
+ for(const status of ['loading','error']){
+  const blocked=epubSourcesHarness(null,{sourceSettings:{status,enabled:['standard']}});blocked.render();await flushNative();assert.equal(blocked.calls.length,0);blocked.h.unmount();
+ }
+});
+test('disabling a provider aborts its active request and ignores its late result and cache write',async()=>{
+ let done,writes=0;const f=epubSourcesHarness((_book,source)=>new Promise(resolve=>{done=()=>resolve({source,state:'available',editions:[{id:'standard-book',source:'standard'}]});}),{sourceSettings:{status:'ready',enabled:['standard']},storage:{loadJSONStrict:async()=>null,storageKey:key=>key,saveJSONStrict:async()=>{writes++;}}});
+ f.render();assert.equal(f.calls.length,1);f.props.sourceSettings={status:'ready',enabled:[]};f.render();assert.equal(f.calls[0].signal.aborted,true);
+ const before=f.h.stateWrites();done();await flushNative();assert.equal(f.h.stateWrites(),before);assert.equal(writes,0);assert.match(renderedText(f.render()),/EPUB checks are off/);f.h.unmount();
+});
+test('disabled Browse filters cannot launch provider searches and all books remain available',async()=>{
+ const f=catalogHarness();f.props.sourceSettings={status:'ready',enabled:['standard'],saving:false,error:null,toggle:async()=>true,retry(){}};
+ f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.source,'all');
+ const off=labelled(root,'Project Gutenberg');assert.equal(off.disabled,true);assert.equal(off.accessibilityState.disabled,true);off.onPress();f.render();await flushNative();assert.equal(f.calls.searches.length,1);
+ labelled(root,'Standard Ebooks').onPress();f.render();await flushNative();assert.equal(f.calls.searches.at(-1).opts.source,'standard');
+ const last=f.calls.searches.at(-1);f.props.sourceSettings={...f.props.sourceSettings,enabled:[]};root=f.render();await flushNative();root=f.render();assert.equal(last.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.source,'all');assert.equal(labelled(root,'Checked EPUBs').disabled,true);assert.equal(labelled(root,'All books').disabled,false);f.h.unmount();
+});
+test('Settings exposes source choices separately from reading drafts and the reader sheet stays focused',()=>{
+ const h=harness(),{SettingsSheet}=h.load('../src/components/SettingsSheet.tsx'),{INITIAL_SETTINGS}=h.load('../src/data/initialData.ts');
+ const sourceSettings={status:'ready',enabled:['standard'],saving:false,error:null,toggle:async()=>true,retry(){}};
+ const props={settings:INITIAL_SETTINGS,onSave:async()=>true,onClose(){},sourceSettings};let root=h.render(SettingsSheet,props);labelled(root,'Book sources').onPress();root=h.render(SettingsSheet,props);
+ const panel=elements(root).find(node=>node.type?.name==='EpubSourceSettings');assert.equal(panel.props.sources,sourceSettings);assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Keep Changes'),false);assert.doesNotMatch(renderedText(root),/LIVE TYPOGRAPHY PREVIEW/);
+ const sheet=harness(),Component=sheet.load('../src/components/SettingsSheet.tsx').SettingsSheet;root=sheet.render(Component,{...props,isSheetOnly:true});assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Book sources'),false);
+});
+test('source switches use saved values, save on change, and remain locked during failed or uncertain storage',()=>{
+ const h=harness(),{EpubSourceSettings}=h.load('../src/components/EpubSourceSettings.tsx'),calls=[];
+ const sources={status:'ready',enabled:['standard'],saving:false,error:null,toggle:async(...args)=>calls.push(args),retry(){}};
+ let root=h.render(EpubSourceSettings,{sources});const switches=elements(root).filter(node=>node.type==='Switch');assert.equal(switches.length,8);
+ const standard=labelled(root,'Check Standard Ebooks for EPUBs');assert.equal(standard.value,true);standard.onValueChange(false);assert.deepEqual(calls,[['standard',false]]);
+ root=h.render(EpubSourceSettings,{sources:{...sources,status:'error',error:'Load failed'}});assert.ok(labelled(root,'Retry loading book sources'));assert.ok(elements(root).filter(node=>node.type==='Switch').every(node=>node.props.disabled));
+});
+test('restored centered chapter banners use original labels, show once per section and retain source-word jumps',()=>{
+ const chapter={version:1,id:'nav:chapter1',title:'Chapter 1: First light',depth:0};
+ const rich=(kind,text)=>({version:1,kind,text,runs:[{text}],targets:[]});
+ const first={...page(1,'Earlier ending.'),dropCap:'',paragraph2Lead:'',highlightedText:'1 First light',paragraph2Rest:'',sectionStarts:[{block:1,section:chapter}],section:chapter,rich:[rich('paragraph','Earlier ending.'),rich('heading','1 First light')]};
+ const second={...page(2,'Chapter text.'),sectionStarts:[],section:chapter,rich:[rich('paragraph','Chapter text.')]};
+ const f=scrollingReader({customPages:[first,second],currentBook:{id:'reading-book',title:'Read',currentPage:1,totalPages:2},jumpTarget:{bookId:'reading-book',page:1,wordOffset:2,nonce:1}});
+ f.viewport(400,2000);f.measure(1,24,1200);let row=f.list().renderItem({item:first,index:0});
+ const renderBlock=row.type.type??row.type,body=renderBlock(row.props);
+ const label=elements(body).find(node=>node.type==='Text'&&node.props.children==='Chapter 1');assert.ok(label);assert.equal(label.props.style[0].letterSpacing,2);
+ const banner=elements(body).find(node=>node.type==='View'&&node.props.onLayout);assert.ok(banner);banner.props.onLayout({nativeEvent:{layout:{y:300,height:45}}});
+ row.props.onBlockLines(1,1,[{word:2,y:360,height:24}]);assert.equal(f.restored.at(-1).offset,324);
+ const continuation=renderBlock({...row.props,page:second});assert.equal(elements(continuation).some(node=>node.type==='Text'&&node.props.children==='Chapter 1'),false);
+ const sliced=renderBlock({...row.props,visibleWords:{start:3,end:5},sourceFirstWords:2});assert.equal(elements(sliced).some(node=>node.type==='Text'&&node.props.children==='Chapter 1'),false);
+ assert.equal(first.rich[1].text,'1 First light');f.h.unmount();
+});
+
+test('unreadable source choices fail closed, retry restores saved choices, and an unmounted save cannot update another space',async()=>{
+ let fail=true,finish,saved={version:1,enabled:['standard']};
+ const storage={loadJSONStrict:async()=>{if(fail)throw Error('Unreadable');return saved;},saveJSONStrict:async(_,value)=>new Promise(resolve=>{finish=()=>{saved=value;resolve();};})};
+ const h=harness({runEffects:true}),{useEpubSourcePreferences}=h.load('../src/lib/useEpubSourcePreferences.ts');const render=()=>h.render(()=>useEpubSourcePreferences(storage));
+ render();await flushNative();let sources=render();assert.equal(sources.status,'error');assert.equal(await sources.toggle('gutenberg',true),false);
+ fail=false;sources.retry();render();await flushNative();sources=render();assert.equal(sources.status,'ready');assert.deepEqual(sources.enabled,['standard']);
+ const pending=sources.toggle('standard',false);h.unmount();const writes=h.stateWrites();finish();assert.equal(await pending,false);assert.equal(h.stateWrites(),writes);
+});
+test('disabled source-only book metadata is not fetched even if its cached row remains visible',async()=>{
+ const f=catalogHarness({item:{id:'standard-one',source:'standard',catalogKind:'work',epubEditions:[{id:'standard-one',source:'standard',title:'A Book',author:'An Author'}]}});
+ f.props.sourceSettings={status:'ready',enabled:[],saving:false,error:null,toggle:async()=>true,retry(){}};
+ f.render();await flushNative();let root=f.render();freeBookRow(f,root).onDetails(f.item);f.render();await flushNative();root=f.render();assert.equal(f.calls.details.length,0);
+ const sources=elements(root).find(node=>node.type?.name==='EpubSources').props;assert.deepEqual(sources.sourceSettings.enabled,[]);f.h.unmount();
 });

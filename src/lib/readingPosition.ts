@@ -1,5 +1,6 @@
 import { isBookFinished } from './bookStatus';
 import type { Book, BookContentPage, ReadingPosition } from '../types';
+import { chapterTitleAtWord } from './bookChapters';
 import { resolveSourceAnchor, sourceAnchorForPosition } from './sourceAnchors';
 
 export function savedReadingPosition(book: Book | undefined, pages: BookContentPage[]) {
@@ -41,7 +42,7 @@ export function applyReadingPosition(book: Book, page: BookContentPage, total: n
   const anchor = sourceAnchorForPosition(page, position);
   const words = (page.dropCap + page.paragraph1 + ' ' + page.paragraph2Lead + page.highlightedText + page.paragraph2Rest).trim().split(/\s+/).filter(Boolean).length;
   const fraction = Math.min(1, Math.max(0, (position.wordOffset ?? 0) / Math.max(1, words)));
-  return { ...book, currentPage: page.pageNumber, currentChapter: page.chapterNumber, currentLoc: page.locNumber,
+  return { ...book, currentPage: page.pageNumber, currentChapter: chapterTitleAtWord(page, position.wordOffset), currentLoc: page.locNumber,
     isFinished: isBookFinished(book), progressPercent: isBookFinished(book) ? 100 : Math.min(99, Math.round(((Math.max(0, page.pageNumber - 1) + fraction) / Math.max(1, total)) * 100)), lastOpened: at, readingPosition: { ...position,
       ...(anchor ? { anchor, ...(position.scroll ? { scroll: { ...position.scroll, sourcePaths: [...page.source!.paths] } } : {}) } : {}) } };
 }

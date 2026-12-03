@@ -120,7 +120,17 @@ export interface ReadingGoal {
   yearTargetBooks: number;
 }
 
+export interface BookSection {
+  version: 1;
+  id: string;
+  title: string;
+  depth: number;
+}
+
 export interface BookContentPage {
+  /** Original-book navigation, independent of Folio's two-block reading passages. */
+  section?: BookSection;
+  sectionStarts?: { block: 0 | 1; section: BookSection }[];
   rich?: (RichBlock | null)[];
   source?: { version: 1; edition: string; href: string; paths: string[] };
   chapterTitle: string;

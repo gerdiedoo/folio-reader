@@ -10,6 +10,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import struct
 import time
 import xml.etree.ElementTree as ET
 from adb_session import ensure_emulator_root
@@ -55,9 +56,11 @@ def reveal_library_book(label):
     # Scroll it clear of that overlay before choosing a physical tap coordinate.
     size=adb('shell','wm','size').decode()
     width,height=map(int,re.findall(r'(\d+)x(\d+)',size)[-1])
+    box=[];tab_top=None
     for _ in range(5):
-        node=find(label,contains=True)
-        box=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
+        try:node=find(label,contains=True,timeout=2)
+        except AssertionError:node=None
+        box=list(map(int,re.findall(r'\d+',node.get('bounds','')))) if node is not None else []
         tabs=[list(map(int,re.findall(r'\d+',item.get('bounds','')))) for item in nodes()
               if item.get('content-desc') in ['Library','Reading','Notebook','Settings']]
         tab_top=min((bounds[1] for bounds in tabs if len(bounds)==4 and bounds[1]>height*.5),default=None)
@@ -278,6 +281,115 @@ def check_book_editor():
     find('Folio device journey by Folio test fixture.',contains=True)
     (OUT/'book-editor-check.json').write_text(json.dumps({'passed':True,'checks':['title and author edit','combined cover save','process restart persistence','same book identity and reading position']},indent=2))
 
+def native_library_books():
+    library_record()  # Refresh the disposable native database snapshot.
+    db=sqlite3.connect(OUT/'synthetic-state'/'RKStorage')
+    try:
+        for key,value in db.execute('select key,value from catalystLocalStorage'):
+            if key.endswith('.libraryArchive') or key.endswith(':libraryArchive'):
+                return json.loads(value)['books']
+    finally:db.close()
+    raise AssertionError('Native Library archive missing')
+
+def send_epub(filename, action, cold=False):
+    # Root/system cannot issue URI grants, and a fabricated document intent is
+    # not a user handoff. Files owns document access and grants it through its UI.
+    if cold:adb('shell','am','force-stop',PACKAGE)
+    adb('shell','am','start','-W','-a','android.intent.action.VIEW',
+        '-d','content://com.android.externalstorage.documents/root/primary',
+        '-t','vnd.android.document/root')
+    try:find(filename,timeout=5)
+    except AssertionError:
+        try:tap('Show roots',timeout=3)
+        except AssertionError:tap('Show navigation drawer',timeout=3)
+        tap('Downloads');find(filename,timeout=15)
+    if action=='SEND':
+        box=list(map(int,re.findall(r'\d+',find(filename).get('bounds',''))))
+        x,y=(box[0]+box[2])//2,(box[1]+box[3])//2
+        adb('shell','input','swipe',str(x),str(y),str(x),str(y),'700')
+        tap('Share',contains=True)
+    else:tap(filename)
+    app_name='Folio Dev' if PACKAGE.endswith('.dev') else 'Folio'
+    try:
+        tap(app_name,timeout=5)
+        if action=='VIEW':
+            try:tap('Just once',timeout=3)
+            except AssertionError:pass  # A single installed handler opens directly.
+    except AssertionError:pass  # Open may resolve directly without a chooser.
+    permissions=adb('shell','dumpsys','activity','permissions',check=False).decode(errors='replace').splitlines()
+    grants=[]
+    for index,line in enumerate(permissions):
+        if 'targetPkg='+PACKAGE in line:grants+=permissions[max(0,index-1):index+2]
+    (OUT/'incoming-intent-debug.json').write_text(json.dumps({'sender':'Android Files','action':action,'file':filename,'grants':grants},indent=2))
+
+def check_incoming_epubs():
+    original=library_record()
+    names=['incoming-first.epub','incoming-second.epub']
+    titles=['Incoming first','Incoming second']
+    for name,title in zip(names,titles):
+        destination=OUT/name
+        subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('make-smoke-epub.py')),str(destination),title,'Handoff fixtures'],check=True)
+        adb('push',str(destination),'/sdcard/Download/'+name)
+    send_epub(names[0],'VIEW')
+    find('Read Incoming first',timeout=60)
+    first=library_record(expected_title=titles[0]);screenshot('15-incoming-warm-view')
+    send_epub(names[1],'SEND',cold=True)
+    find('Read Incoming second',timeout=60)
+    second=library_record(expected_title=titles[1]);screenshot('16-incoming-cold-share')
+    send_epub(names[0],'SEND')
+    find('This EPUB is already in your Library.',contains=True,timeout=60)
+    find('Read Incoming first',timeout=30)
+    books=native_library_books()
+    assert len(books)==3 and all(sum(book['title']==title for book in books)==1 for title in titles), 'File handoff added duplicate Library entries'
+    assert library_record(expected_title=titles[0])['id']==first['id'], 'Duplicate sharing changed the book identity'
+    for name in names:adb('shell','test','-s','/sdcard/Download/'+name)
+    after=library_record()
+    assert after.get('readingPosition')==original.get('readingPosition'), 'Incoming imports changed another book position'
+    assert first['documentFingerprint']!=second['documentFingerprint'], 'Distinct incoming EPUB metadata was merged'
+    tap('Back to Library')
+    (OUT/'incoming-check.json').write_text(json.dumps({'passed':True,'checks':['warm Files Open registration and import','cold Files Share and import','same-byte duplicate suppression','download originals retained','other book position retained']},indent=2))
+
+def reader_colors(theme, surface, selected, ink, muted):
+    deadline=time.monotonic()+20;last=None
+    while time.monotonic()<deadline:
+        inactive=find('Pages reading mode');active=find('Scroll reading mode')
+        title=find('Folio device journey')
+        footer=next(node for node in nodes() if node.get('text','').startswith('Loc '))
+        raw=adb('exec-out','screencap')
+        width,height,fmt=struct.unpack('<III',raw[:12]);assert fmt in [1,2], 'Unsupported raw screenshot format'
+        offset=len(raw)-width*height*4;assert 0<offset<=64, 'Raw screenshot dimensions do not match'
+        def bounds(node):return list(map(int,re.findall(r'\d+',node.get('bounds',''))))
+        def pixel(x,y):return tuple(raw[offset+(y*width+x)*4:offset+(y*width+x)*4+3])
+        def bg(node):
+            x1,y1,x2,y2=bounds(node);return pixel((x1+x2)//2,y1+8)
+        def has_ink(node,color):
+            x1,y1,x2,y2=bounds(node);count=0
+            for y in range(max(0,y1),min(height,y2),2):
+                for x in range(max(0,x1),min(width,x2),2):
+                    if max(abs(a-b) for a,b in zip(pixel(x,y),color))<=3:count+=1
+            return count>=3
+        last={'inactive':bg(inactive),'selected':bg(active),'titleInk':has_ink(title,ink),'footerInk':has_ink(footer,muted)}
+        if all(max(abs(a-b) for a,b in zip(last[key],color))<=3 for key,color in [('inactive',surface),('selected',selected)]) and last['titleInk'] and last['footerInk']:
+            screenshot('14-theme-'+theme);return last
+        time.sleep(.4)
+    raise AssertionError('Reader chrome did not follow '+theme+': '+json.dumps(last))
+
+def set_theme(name):
+    tap('Settings');tap('Themes');tap(name+' page theme');tap_scrolled('Keep Changes')
+
+def check_reader_themes():
+    point=reveal_library_book('Folio device journey by Folio test fixture.')
+    adb('shell','input','tap',*map(str,point));time.sleep(.4);tap('Read Folio device journey');find('Scroll reading mode')
+    tap('Contents');find('Trust the passage');tap('Trust the passage');find('Scroll reading mode')
+    assert not any(re.fullmatch(r'CHAPTER \d+',node.get('text','')) for node in nodes()), 'Reader injected a chapter ordinal absent from the EPUB'
+    (OUT/'chapter-check.json').write_text(json.dumps({'passed':True,'checks':['original heading in Contents','source heading destination','no invented chapter label']},indent=2))
+    tap('Back to Library');set_theme('Charcoal');tap('Reading');find('Scroll reading mode');time.sleep(.6)
+    charcoal=reader_colors('charcoal',(57,56,51),(137,52,20),(244,240,233),(183,176,165))
+    tap('Back to Library');set_theme('Sepia');tap('Reading');find('Scroll reading mode');time.sleep(.6)
+    sepia=reader_colors('sepia',(234,220,197),(168,75,41),(60,42,30),(120,103,84))
+    tap('Back to Library');set_theme('Parchment');tap('Library')
+    (OUT/'theme-check.json').write_text(json.dumps({'passed':True,'charcoal':charcoal,'sepia':sepia},indent=2))
+
 def run():
     ensure_emulator_root()
     launch();find('Folio Library',timeout=60)
@@ -296,7 +408,7 @@ def run():
     tap('Import EPUB')
     # Recent files often already contains the pushed EPUB. Only navigate roots
     # if it is not visible; Android DocumentsUI varies across system images.
-    try:tap('folio-device-journey.epub',timeout=4)
+    try:tap('folio-device-journey.epub',timeout=15)
     except AssertionError:
         try:tap('Show roots',timeout=3)
         except AssertionError:
@@ -304,7 +416,14 @@ def run():
             except AssertionError:pass
         tap('Downloads')
         tap('folio-device-journey.epub')
-    find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
+    try:find('Folio device journey by Folio test fixture.',contains=True,timeout=15)
+    except AssertionError:
+        # DocumentsUI can expose a filename before the card accepts selection.
+        # Retry only while that same picker is still visible, never in Folio.
+        if not any('documentsui' in node.get('package','') for node in nodes()):raise
+        tap('folio-device-journey.epub');find('Folio device journey by Folio test fixture.',contains=True,timeout=45)
+    check_reader_themes()
+    check_incoming_epubs()
     check_book_completion()
     check_book_editor()
     check_library_search()
@@ -341,7 +460,7 @@ def run():
     find('Open book details for Folio device journey by Folio test fixture')
     screenshot('09-archive-search-results')
     tap('Open book details for Folio device journey by Folio test fixture');find('Read Folio device journey')
-    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart'],'talkback':'requires phone testing','book':before['id']},indent=2))
+    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart','native reader palette pixels after theme changes','warm VIEW and cold SEND EPUB imports','incoming duplicate suppression'],'talkback':'requires phone testing','book':before['id']},indent=2))
 try:run()
 except Exception as error:
     try:
@@ -351,7 +470,13 @@ except Exception as error:
         runtime=adb('logcat','-d','-v','brief','ReactNativeJS:V','AndroidRuntime:E','*:S',check=False).decode(errors='replace')[-2200:]
         completion=json.loads((OUT/'completion-check.json').read_text()) if (OUT/'completion-check.json').exists() else None
         editor=json.loads((OUT/'book-editor-check.json').read_text()) if (OUT/'book-editor-check.json').exists() else None
-        message=json.dumps({'error':str(error),'completion':completion,'editor':editor,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
+        incoming=json.loads((OUT/'incoming-check.json').read_text()) if (OUT/'incoming-check.json').exists() else None
+        themes=json.loads((OUT/'theme-check.json').read_text()) if (OUT/'theme-check.json').exists() else None
+        chapters=json.loads((OUT/'chapter-check.json').read_text()) if (OUT/'chapter-check.json').exists() else None
+        handoff=json.loads((OUT/'incoming-intent-debug.json').read_text()) if (OUT/'incoming-intent-debug.json').exists() else None
+        detail=str(error)
+        if isinstance(error,subprocess.CalledProcessError):detail+=' '+(error.stderr or b'').decode(errors='replace')[-1800:]
+        message=json.dumps({'error':detail,'completion':completion,'editor':editor,'themes':themes,'chapters':chapters,'incoming':incoming,'handoff':handoff,'inputs':inputs,'runtime':runtime,'visible':[label for label in labels if label]},ensure_ascii=True)[:3800]
         print('::error title=Android reading journey failed::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
     except Exception:pass
     try:screenshot('failure')

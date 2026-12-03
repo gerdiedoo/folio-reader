@@ -42,7 +42,7 @@ function parser(bytes, { copyFails = false, cleanupFails = false, coverWrites = 
     console,
     require(name) {
       if (name === 'expo-crypto') return { randomUUID: () => require('node:crypto').randomUUID(), CryptoDigestAlgorithm: { SHA256: 'sha256' }, digest: async (_, value) => Uint8Array.from(require('node:crypto').createHash('sha256').update(value).digest()).buffer };
-      if (name === './epubStructure' || name === './epubAssets' || name === './bookPages') return require('./loadTypeScript.cjs').loadTypeScript(path.resolve(__dirname, '../src/lib', name + '.ts'));
+      if (['./epubStructure', './epubAssets', './bookPages', './bookChapters', './epubNavigation'].includes(name)) return require('./loadTypeScript.cjs').loadTypeScript(path.resolve(__dirname, '../src/lib', name + '.ts'));
       if (name === './bookImport') return importHelpers;
       if (name === 'expo-file-system') return { File };
       if (name === './localStore') return {
@@ -61,7 +61,7 @@ function parser(bytes, { copyFails = false, cleanupFails = false, coverWrites = 
       return require(name);
     },
   }, { filename: 'epubParser.js' });
-  return { parse: () => exports.parseEpubFile('file:///input.epub', 'input.epub'), writes };
+  return { parse: () => exports.parseEpubFile('file:///input.epub', 'input.epub'), refresh: pages => exports.refreshEpubChapters('file:///input.epub', pages), writes };
 }
 
 function paragraphs(result) {
@@ -138,14 +138,14 @@ for (const [name, body, expected] of [
 
 test('uses the visible chapter heading instead of the XHTML window title', async () => {
   const result = await parser(await fixture('<h1>Visible chapter</h1><p>Text.</p>')).parse();
-  assert.equal(result.pages[0].chapterTitle, 'VISIBLE CHAPTER');
+  assert.equal(result.pages[0].chapterTitle, 'Visible chapter');
 });
 
 test('the phone-test EPUB retains its entire expected text sequence', async () => {
   const bytes = fs.readFileSync(path.join(__dirname, '../docs/fixtures/folio-content-check.epub'));
   const result = await parser(bytes).parse();
   assert.equal(result.book.title, 'Folio Content Check');
-  assert.equal(result.pages[0].chapterTitle, 'CONTENT CHECK');
+  assert.equal(result.pages[0].chapterTitle, 'Content Check');
   assert.deepEqual(paragraphs(result), [
     'Content Check', 'Yes.', 'Before the wrapper.', 'Before the nested paragraph.',
     'Inside the nested paragraph.', 'After the nested paragraph.', 'After the wrapper.',
@@ -272,4 +272,69 @@ test('public-domain Alice corpus prepares complete chapter text with the current
   for (let chapter = 1; chapter <= 10; chapter++) assert.ok(sources.has(`OPS/chapter_${String(chapter).padStart(3,'0')}.xhtml`));
   assert.ok(result.pages.length>100); assert.equal(result.book.contentVersion,2);
   t.diagnostic(JSON.stringify({fixture:'public-domain-Alice',pages:result.pages.length,epubBytes:bytes.length,milliseconds:Math.round(performance.now()-started),scope:'Real EPUB parser; native filesystem mocked'}));
+});
+
+async function navigationFixture(kind = 'epub3', emptyAnchors = false) {
+  const zip = new JSZip();
+  zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="EPUB/book.opf"/></rootfiles></container>');
+  const navItem = kind === 'epub3' ? '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' : '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>';
+  zip.file('EPUB/book.opf', `<package><metadata><title>Navigation fixture</title><creator>Fixture author</creator></metadata><manifest>${navItem}<item id="front" href="text/front.xhtml" media-type="application/xhtml+xml"/><item id="thanks" href="text/thanks.xhtml" media-type="application/xhtml+xml"/><item id="story" href="text/story.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="front"/><itemref idref="thanks"/><itemref idref="story"/></spine></package>`);
+  zip.file('EPUB/text/front.xhtml', '<html><head><title>A wrong window title</title></head><body><h1 id="toc">Contents</h1><p><a href="story.xhtml#one">First light</a></p></body></html>');
+  zip.file('EPUB/text/thanks.xhtml', '<html><head><title>A wrong window title</title></head><body><h1 id="thanks">Acknowledgments</h1><p>For the readers.</p></body></html>');
+  zip.file('EPUB/text/story.xhtml', '<html><head><title>Acknowledgments</title></head><body><p>An opening line.</p><section id="part"><h1>Part I</h1><h2>Dawn</h2><p>A part introduction.</p><p>One more introductory line.</p></section><section id="one"><h1>1</h1><h2>First light</h2><p>The first story paragraph.</p></section><section id="six"><h1>6</h1><h2>Far shore</h2><p>The final story paragraph.</p></section></body></html>');
+  if (kind === 'epub3') zip.file('EPUB/nav.xhtml', '<html><body><nav epub:type="landmarks"><a href="text/story.xhtml">Wrong landmark</a></nav><nav epub:type="page-list"><a href="text/story.xhtml">Wrong page</a></nav><nav epub:type="toc"><ol><li><a href="text/front.xhtml#toc">Contents</a></li><li><a href="text/thanks.xhtml#thanks">Acknowledgments</a></li><li><a href="text/story.xhtml#part">Part I: Dawn</a><ol><li><a href="text/story.xhtml#one">Chapter 1: First light</a></li><li><a href="text/story.xhtml#six">Chapter 6: Far shore</a></li></ol></li><li><a href="https://example.org/other">External</a></li></ol></nav></body></html>');
+  else zip.file('EPUB/toc.ncx', '<ncx><navMap><navPoint><navLabel><text>Contents</text></navLabel><content src="text/front.xhtml#toc"/></navPoint><navPoint><navLabel><text>Acknowledgments</text></navLabel><content src="text/thanks.xhtml#thanks"/></navPoint><navPoint><navLabel><text>Part I: Dawn</text></navLabel><content src="text/story.xhtml#part"/><navPoint><navLabel><text>Chapter 1: First light</text></navLabel><content src="text/story.xhtml#one"/></navPoint><navPoint><navLabel><text>Chapter 6: Far shore</text></navLabel><content src="text/story.xhtml#six"/></navPoint></navPoint></navMap></ncx>');
+  if (emptyAnchors) {
+    let story=await zip.file('EPUB/text/story.xhtml').async('string');
+    for (const id of ['part','one','six']) story=story.replace(`<section id="${id}">`,`<a ${id==='six'?'name':'id'}="${id}"></a><section>`);
+    zip.file('EPUB/text/story.xhtml',story);
+  }
+  return zip.generateAsync({ type: 'uint8array' });
+}
+for (const kind of ['epub3', 'epub2']) test(`${kind} uses original TOC labels and fragment boundaries, without counting front matter as chapters`, async () => {
+ const result = await parser(await navigationFixture(kind)).parse();
+ const { readingChapters, readingChapterIndex } = require('./loadTypeScript.cjs').loadTypeScript(path.resolve(__dirname,'../src/lib/bookChapters.ts'));
+ const chapters = readingChapters(result.pages), original = chapters.filter(chapter => chapter.id.startsWith('nav:'));
+ assert.deepEqual(original.map(chapter => chapter.title), ['Contents','Acknowledgments','Part I: Dawn','Chapter 1: First light','Chapter 6: Far shore']);
+ assert.deepEqual(original.map(chapter => chapter.depth), [0,0,0,1,1]);
+ assert.equal(result.book.currentChapter,'Contents');
+ const first = original.find(chapter => chapter.title.startsWith('Chapter 1'));
+ assert.ok(first.wordOffset>0, 'A fragment in the second block needs a precise source-word destination');
+ assert.equal(chapters[readingChapterIndex(chapters,first.startIndex,first.wordOffset)].title,first.title);
+ assert.notEqual(chapters[readingChapterIndex(chapters,first.startIndex,0)].title,first.title);
+ const text = paragraphs(result);
+ for (const heading of ['Contents','Acknowledgments','Part I','Dawn','1','First light','6','Far shore']) assert.ok(text.includes(heading));
+ assert.equal(text.filter(text=>text==='The first story paragraph.').length,1);
+ assert.ok(!result.pages.some(page=>/^CHAPTER \d+$/.test(page.chapterNumber)));
+});
+test('opening an old cached EPUB refreshes only navigation and preserves every source anchor and page', async () => {
+ const f=parser(await navigationFixture()); const result=await f.parse();
+ const old=Array.from(result.pages,page=>{const copy={...page,chapterTitle:'ACKNOWLEDGMENTS',chapterNumber:'CHAPTER 9'};delete copy.section;delete copy.sectionStarts;return copy;});
+ const before=old.map(page=>({source:JSON.stringify(page.source),text:page.dropCap+page.paragraph1+page.highlightedText,page:page.pageNumber,loc:page.locNumber}));
+ const writes=f.writes.length;const refreshed=await f.refresh(old);
+ assert.deepEqual(Array.from(refreshed,page=>({source:JSON.stringify(page.source),text:page.dropCap+page.paragraph1+page.highlightedText,page:page.pageNumber,loc:page.locNumber})),before);
+ assert.equal(f.writes.length,writes);assert.equal(old[0].chapterNumber,'CHAPTER 9');
+ assert.equal(refreshed[0].chapterTitle,'Contents');
+ const {sourceAnchorForPosition,resolveSourceAnchor}=require('./loadTypeScript.cjs').loadTypeScript(path.resolve(__dirname,'../src/lib/sourceAnchors.ts'));
+ const page=old[4],anchor=sourceAnchorForPosition(page,{wordOffset:2});
+ assert.deepEqual(resolveSourceAnchor(anchor,refreshed),resolveSourceAnchor(anchor,old));
+});
+test('damaged optional navigation falls back to original headings without invented chapter ordinals', async () => {
+ const result=await parser(await fixture('<h1>Part I</h1><h2>Dawn</h2><p>A short introduction.</p><h1>1</h1><h2>First light</h2><p>Story.</p>')).parse();
+ const {readingChapters}=require('./loadTypeScript.cjs').loadTypeScript(path.resolve(__dirname,'../src/lib/bookChapters.ts'));
+ assert.deepEqual(readingChapters(result.pages).map(chapter=>chapter.title),['Part I · Dawn','1 · First light']);
+});
+
+test('EPUB 2 empty id/name anchors resolve to the following heading and old caches recover their targets', async () => {
+ const f=parser(await navigationFixture('epub2',true)),result=await f.parse();
+ const {readingChapters}=require('./loadTypeScript.cjs').loadTypeScript(path.resolve(__dirname,'../src/lib/bookChapters.ts'));
+ assert.ok(readingChapters(result.pages).some(chapter=>chapter.title==='Chapter 1: First light'));
+ assert.ok(readingChapters(result.pages).some(chapter=>chapter.title==='Chapter 6: Far shore'));
+ const old=Array.from(result.pages,page=>{const copy={...page,rich:Array.from(page.rich,block=>block?{...block,targets:Array.from(block.targets).filter(id=>!['part','one','six'].includes(id))}:null)};delete copy.section;delete copy.sectionStarts;return copy;});
+ const before=old.map(page=>JSON.stringify({source:page.source,text:page.dropCap+page.paragraph1+page.highlightedText,page:page.pageNumber}));
+ const writes=f.writes.length,refreshed=await f.refresh(old);
+ assert.deepEqual(Array.from(refreshed,page=>JSON.stringify({source:page.source,text:page.dropCap+page.paragraph1+page.highlightedText,page:page.pageNumber})),before);
+ assert.ok(readingChapters(refreshed).some(chapter=>chapter.title==='Chapter 1: First light'));
+ assert.ok(readingChapters(refreshed).some(chapter=>chapter.title==='Chapter 6: Far shore'));
+ assert.equal(f.writes.length,writes);
 });

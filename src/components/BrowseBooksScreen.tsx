@@ -1,3 +1,4 @@
+import { ALL_EPUB_SOURCES, sourceEnabled, type EpubSourceControls } from '../lib/epubSourcePreferences';
 import { checkedBooks } from '../lib/checkedEditions';
 import type { DownloadControls } from './DownloadQueue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,8 +39,10 @@ import { ModalShell } from './ui/ModalShell';
 import { CatalogError } from '../lib/catalogRequest';
 import { BookShelfLoading } from './BookShelfLoading';
 import { BookDownloadProgress } from './BookDownloadProgress';
+import { ExternalBookSearch } from './ExternalBookSearch';
 
 interface Props {
+  sourceSettings?: EpubSourceControls;
   downloads?: DownloadControls;
   storage: LocalStore;
   books: Book[];
@@ -163,7 +166,7 @@ export const BookRow = React.memo<RowProps>(({ item, status, disabled, progressP
 // Screen
 // ---------------------------------------------------------------------------
 export const BrowseBooksScreen: React.FC<Props> = ({
-  storage, downloads,
+  storage, downloads, sourceSettings,
   books,
   availableBookIds,
   viewMode,
@@ -194,8 +197,17 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       .catch(() => { if (current) { setKeyLoadError(true); setKeyLoading(false); } });
     return () => { current = false; };
   }, [keyStore, keyRetry]);
-  const [checkedOnly, setCheckedOnly] = useState(false);
-  const [source, setSource] = useState<DiscoveryFilter>('all');
+  const sources = sourceSettings ?? ALL_EPUB_SOURCES;
+  const [checkedRequested, setCheckedOnly] = useState(false);
+  const checkedEnabled = sources.status === 'ready' && sources.enabled.length > 0;
+  const checkedOnly = checkedRequested && checkedEnabled;
+  const checkedSourcesKey = checkedOnly ? sources.enabled.join(',') : '';
+  const [requestedSource, setSource] = useState<DiscoveryFilter>('all');
+  const source = requestedSource === 'all' || sourceEnabled(sources, requestedSource) ? requestedSource : 'all';
+  useEffect(() => {
+    if (requestedSource !== source) setSource('all');
+    if (!checkedEnabled) setCheckedOnly(false);
+  }, [requestedSource, source, checkedEnabled]);
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeKind, setNoticeKind] = useState<'info' | 'recovery' | undefined>();
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
@@ -234,18 +246,24 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const [selectedBook, setSelectedBook] = useState<CatalogBook | null>(null);
   const [detailState, setDetailState] = useState<{ id: string; book?: CatalogBook; error?: string; loading: boolean } | null>(null);
   const [detailRetry, setDetailRetry] = useState(0);
+  const detailSourcesKey = sources.enabled.join(',');
   useEffect(() => {
     if (!selectedBook) return;
+    const editions = selectedBook.epubEditions?.filter(edition => edition.source !== 'openlibrary' && sourceEnabled(sources, edition.source ?? 'gutenberg'));
+    const metadataOnly = selectedBook.catalogKind === 'work' && selectedBook.openLibraryWorkId;
+    if (!metadataOnly && !(selectedBook.catalogKind === 'work' ? editions?.length : selectedBook.source !== 'openlibrary' && sourceEnabled(sources, selectedBook.source ?? 'gutenberg'))) {
+      setDetailState({ id: selectedBook.id, book: selectedBook, loading: false }); return;
+    }
     const controller = new AbortController();
     setDetailState({ id: selectedBook.id, loading: true });
-    loadCatalogBookDetails(selectedBook, controller.signal, { googleBooksKey: googleKey }).then(book => {
+    loadCatalogBookDetails({ ...selectedBook, ...(editions ? { epubEditions: editions } : {}) }, controller.signal, { googleBooksKey: googleKey }).then(book => {
       if (!controller.signal.aborted) setDetailState({ id: selectedBook.id, book, loading: false });
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) setDetailState({ id: selectedBook.id, loading: false,
         error: error instanceof Error ? error.message : 'Could not load book details.' });
     });
     return () => controller.abort();
-  }, [selectedBook, detailRetry, googleKey]);
+  }, [selectedBook, detailRetry, googleKey, detailSourcesKey, sources.status]);
   const pendingGet = useRef(false);
   const alive = useRef(true);
   const transfer = useRef<AbortController | null>(null);
@@ -299,7 +317,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setPage(1);
     setHasMore(false);
     if (checkedOnly) {
-      void checkedBooks(storage).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('EPUBs checked in the last 24 hours on this device. Availability is rechecked in details.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
+      void checkedBooks(storage, Date.now(), sources.enabled).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('EPUBs checked in the last 24 hours on this device. Availability is rechecked in details.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
       return () => ctrl.abort();
     }
     if (source === 'google' && (sourceKeyLoading || !sourceGoogleKey)) {
@@ -334,7 +352,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       moreRequest.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly]);
+  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly, checkedSourcesKey]);
 
   // debounce the search box
   useEffect(() => {
@@ -378,6 +396,9 @@ export const BrowseBooksScreen: React.FC<Props> = ({
 
   // ---- download + import ----
   const downloadAndImport = async (item: CatalogBook) => {
+    if (item.source !== 'openlibrary' && !sourceEnabled(sources, item.source ?? 'gutenberg')) {
+      pendingGet.current = false; showToast('Enable this EPUB source in Settings → Book sources first.'); return;
+    }
     if (downloads) {
       try { await downloads.enqueue(item); showToast(`Queued “${item.title}”. You can keep reading.`); }
       catch (error) { showToast(error instanceof Error ? error.message : 'Could not save this download.'); }
@@ -527,8 +548,8 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     <View>
       <ScrollView horizontal accessibilityLabel="EPUB source filters" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
         {renderShelfChip(palette, 'All books', source === 'all' && !checkedOnly, () => { setCheckedOnly(false); setSource('all'); })}
-        {renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); })}
-        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => { setCheckedOnly(false); setSource(item.id); if (sortBy === 'releaseDate' && !newestSources.includes(item.id)) setSortBy('popularity'); }))}
+        {renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); }, !checkedEnabled)}
+        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => { setCheckedOnly(false); setSource(item.id); if (sortBy === 'releaseDate' && !newestSources.includes(item.id)) setSortBy('popularity'); }, !sourceEnabled(sources, item.id)))}
       </ScrollView>
       {source === 'google' && <Pressable onPress={() => setKeySetupOpen(true)} disabled={!downloads && !!active}
         accessibilityRole="button" accessibilityLabel="Google Books setup" accessibilityState={{ disabled: !!active }} style={styles.smallAction}>
@@ -698,8 +719,9 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               </Pressable>
             </View>}
           </View>
-          {detailBook.catalogKind === 'work' && <EpubSources storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
+          {detailBook.catalogKind === 'work' && <EpubSources sourceSettings={sourceSettings} storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
             disabled={!downloads && !!active} activeId={active?.id} errors={downloadErrors} />}
+          <ExternalBookSearch key={detailBook.id} book={detailBook} storage={storage} />
           {!!detailBook.languages?.length && <View style={styles.detailsSection}>
             <Text style={styles.detailsSectionTitle}>Language</Text><Text selectable style={styles.subtitle}>{detailBook.languages.join(', ')}</Text>
           </View>}
