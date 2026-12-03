@@ -3326,50 +3326,57 @@ test('header mark has no fixed white tile and cover UI badges use each active pa
   h.unmount(); seed.unmount();
 });
 
-test('external catalog action opens the book query once and reports browser launch failures without changing Library', async () => {
-  let resolve, calls = [], closed = false;
-  const h = harness({ runEffects:true });
-  h.native.Linking = { openURL: url => { calls.push(url); return new Promise((yes,no) => { resolve = no; }); } };
-  const { ExternalBookSearch } = h.load('../src/components/ExternalBookSearch.tsx');
-  const props = { book:{ title:'Sea & Stars',author:'A Writer' } };
-  let root = h.render(ExternalBookSearch, props);
-  labelled(root, 'Search Anna’s Archive for Sea & Stars').onPress(); labelled(root, 'Search Anna’s Archive for Sea & Stars').onPress();
-  assert.equal(calls.length,1); assert.equal(new URL(calls[0]).searchParams.get('q'),'Sea & Stars A Writer');
-  resolve(Error('No browser')); await flushJobs(); root = h.render(ExternalBookSearch,props);
-  assert.match(elements(root).find(node => node.props?.accessibilityRole==='alert').props.children,/browser could not be opened/);
-  h.unmount();
-});
-
-test('the saved search address controls book queries, and opening another address does not save it', async () => {
- let stored=null;const calls=[];
- const storage={loadJSONStrict:async()=>stored,saveJSONStrict:async(_,value)=>{stored=value;}};
- const h=harness({runEffects:true});h.native.Linking={openURL:async url=>{calls.push(url);}};
+function addressHarness({legacy=null,profile=null,fail=false,lookup}={}) {
+ const values=new Map(),calls=[];
+ if(legacy!==null)values.set('externalBookSearchAddress',legacy);
+ if(profile!==null)values.set('externalBookSearchAddresses',profile);
+ let blocked=fail;
+ const storage={loadJSONStrict:async key=>structuredClone(values.get(key)??null),saveJSONStrict:async(key,value)=>{if(blocked)throw Error('Storage unavailable');values.set(key,structuredClone(value));}};
+ const actual=require('./loadTypeScript.cjs').loadTypeScript('./src/lib/externalBookSearch.ts');
+ const h=harness({runEffects:true,moduleMocks:{'../lib/externalBookSearch':{...actual,...(lookup?{findArchiveAddresses:lookup}:{})}}});
+ h.native.Linking={openURL:async url=>{calls.push(url);}};
  const {ExternalBookSearch}=h.load('../src/components/ExternalBookSearch.tsx');
  const props={book:{title:'A Book',author:'A Writer'},storage};
- let root=h.render(ExternalBookSearch,props);await flushJobs();root=h.render(ExternalBookSearch,props);
- labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
- labelled(root,'Use annas-archive.org').onPress();root=h.render(ExternalBookSearch,props);
- await labelled(root,'Save search address').onPress();await flushJobs();root=h.render(ExternalBookSearch,props);
- assert.equal(stored,'https://annas-archive.org');
- labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(calls[0]).origin,stored);
- labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
- labelled(root,'Anna’s Archive site address').onChangeText('https://other.example.org/');root=h.render(ExternalBookSearch,props);
- labelled(root,'Open search site in browser').onPress();await flushJobs();assert.equal(calls.at(-1),'https://other.example.org');
- labelled(root,'Cancel search address changes').onPress();root=h.render(ExternalBookSearch,props);
- labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(calls.at(-1)).origin,'https://annas-archive.org');
- assert.equal(stored,'https://annas-archive.org');h.unmount();
+ return {h,props,calls,values,storage,unblock:()=>{blocked=false;},render:()=>h.render(ExternalBookSearch,props)};
+}
+test('saved custom addresses are selectable rows while the two old presets are absent',async()=>{
+ const f=addressHarness({legacy:'https://annas-archive.gl'});f.render();await flushJobs();let root=f.render();
+ labelled(root,'Choose Anna’s Archive address').onPress();root=f.render();assert.ok(labelled(root,'Use annas-archive.gl'));
+ assert.equal(elements(root).some(node=>['Use annasarchive.io','Use annas-archive.org'].includes(node.props?.accessibilityLabel)),false);
+ labelled(root,'Anna’s Archive site address').onChangeText('https://books.example.org/');root=f.render();await labelled(root,'Save search address').onPress();await flushJobs();root=f.render();
+ assert.ok(labelled(root,'Use books.example.org'));assert.equal(labelled(root,'Use books.example.org').accessibilityState.checked,true);assert.equal(labelled(root,'Anna’s Archive site address').value,'');
+ await labelled(root,'Use annas-archive.gl').onPress();await flushJobs();root=f.render();labelled(root,'Close search addresses').onPress();root=f.render();
+ labelled(root,'Search Anna’s Archive for A Book').onPress();await flushJobs();assert.equal(new URL(f.calls.at(-1)).origin,'https://annas-archive.gl');assert.equal(new URL(f.calls.at(-1)).searchParams.get('q'),'A Book A Writer');f.h.unmount();
 });
-test('a search-address save failure retains the draft and exposes retry without replacing the active address', async () => {
- let stored='https://annasarchive.io',fail=true;
- const storage={loadJSONStrict:async()=>stored,saveJSONStrict:async(_,value)=>{if(fail)throw Error('Storage unavailable');stored=value;}};
- const h=harness({runEffects:true});const {ExternalBookSearch}=h.load('../src/components/ExternalBookSearch.tsx');
- const props={book:{title:'A Book',author:'A Writer'},storage};let root=h.render(ExternalBookSearch,props);await flushJobs();root=h.render(ExternalBookSearch,props);
- labelled(root,'Choose Anna’s Archive address').onPress();root=h.render(ExternalBookSearch,props);
- labelled(root,'Anna’s Archive site address').onChangeText('https://chosen.example.org');root=h.render(ExternalBookSearch,props);
- labelled(root,'Save search address').onPress();await flushJobs();root=h.render(ExternalBookSearch,props);
- assert.equal(labelled(root,'Anna’s Archive site address').value,'https://chosen.example.org');assert.equal(stored,'https://annasarchive.io');
- assert.match(elements(root).find(node=>node.props?.accessibilityRole==='alert').props.children,/Storage unavailable/);
- fail=false;labelled(root,'Save search address').onPress();await flushJobs();h.render(ExternalBookSearch,props);assert.equal(stored,'https://chosen.example.org');h.unmount();
+test('removing saved addresses persists and deleting the active one opens the chooser instead of a fallback site',async()=>{
+ const f=addressHarness({profile:{version:1,addresses:['https://books.example.org','https://other.example.org'],selected:'https://books.example.org'}});f.render();await flushJobs();let root=f.render();
+ labelled(root,'Choose Anna’s Archive address').onPress();root=f.render();await labelled(root,'Remove saved address books.example.org').onPress();await flushJobs();root=f.render();
+ assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Use books.example.org'),false);assert.equal(f.values.get('externalBookSearchAddresses').selected,null);
+ labelled(root,'Close search addresses').onPress();root=f.render();labelled(root,'Search Anna’s Archive for A Book').onPress();root=f.render();assert.equal(f.calls.length,0);assert.ok(labelled(root,'Use other.example.org'));
+ await labelled(root,'Remove saved address other.example.org').onPress();await flushJobs();root=f.render();assert.match(renderedText(root),/No saved addresses yet/);f.h.unmount();
+ const reloaded=addressHarness({profile:f.values.get('externalBookSearchAddresses')});reloaded.render();await flushJobs();root=reloaded.render();labelled(root,'Choose Anna’s Archive address').onPress();root=reloaded.render();assert.match(renderedText(root),/No saved addresses yet/);reloaded.h.unmount();
+});
+test('invalid address drafts remain editable, and a failed storage change requires reload without discarding the draft',async()=>{
+ const f=addressHarness({legacy:'https://annas-archive.gl',fail:true});f.render();await flushJobs();let root=f.render();labelled(root,'Choose Anna’s Archive address').onPress();root=f.render();
+ labelled(root,'Anna’s Archive site address').onChangeText('javascript:alert(1)');root=f.render();await labelled(root,'Save search address').onPress();root=f.render();assert.equal(labelled(root,'Anna’s Archive site address').editable,true);
+ labelled(root,'Anna’s Archive site address').onChangeText('https://chosen.example.org');root=f.render();await labelled(root,'Save search address').onPress();await flushJobs();root=f.render();
+ assert.equal(labelled(root,'Anna’s Archive site address').value,'https://chosen.example.org');assert.equal(f.values.has('externalBookSearchAddresses'),false);assert.equal(labelled(root,'Save search address').disabled,true);
+ f.unblock();labelled(root,'Retry loading search addresses').onPress();f.render();await flushJobs();root=f.render();await labelled(root,'Save search address').onPress();await flushJobs();root=f.render();assert.ok(labelled(root,'Use chosen.example.org'));f.h.unmount();
+});
+test('directory discovery is explicit, can save a suggestion as an ordinary removable row, and opens the supplied directory URL',async()=>{
+ let checks=0;const f=addressHarness({lookup:async()=>{checks++;return ['https://annas-archive.test'];}});f.render();await flushJobs();let root=f.render();assert.equal(checks,0);
+ labelled(root,'Choose Anna’s Archive address').onPress();root=f.render();assert.equal(checks,0);await labelled(root,'Find addresses on open-slum.org').onPress();await flushJobs();root=f.render();assert.equal(checks,1);
+ await labelled(root,'Save directory address annas-archive.test').onPress();await flushJobs();root=f.render();assert.ok(labelled(root,'Use annas-archive.test'));assert.ok(labelled(root,'Remove saved address annas-archive.test'));
+ labelled(root,'Open open-slum.org in browser').onPress();await flushJobs();assert.equal(f.calls.at(-1),'https://open-slum.org/');f.h.unmount();
+});
+test('directory failures offer the real browser directory and cancellation ignores late lookups',async()=>{
+ const f=addressHarness({lookup:async()=>{throw Error('Offline');}});f.render();await flushJobs();let root=f.render();labelled(root,'Choose Anna’s Archive address').onPress();root=f.render();await labelled(root,'Find addresses on open-slum.org').onPress();await flushJobs();root=f.render();assert.match(renderedText(root),/Could not read address links from open-slum/);assert.ok(labelled(root,'Open open-slum.org in browser'));f.h.unmount();
+ let done,signal;const late=addressHarness({lookup:s=>{signal=s;return new Promise(resolve=>{done=resolve;});}});late.render();await flushJobs();root=late.render();labelled(root,'Choose Anna’s Archive address').onPress();root=late.render();labelled(root,'Find addresses on open-slum.org').onPress();root=late.render();labelled(root,'Close search addresses').onPress();assert.equal(signal.aborted,true);const writes=late.h.stateWrites();done(['https://annas-archive.test']);await flushJobs();assert.equal(late.h.stateWrites(),writes);late.h.unmount();
+});
+test('external book search opens once and surfaces browser errors using the selected saved address',async()=>{
+ const f=addressHarness({legacy:'https://books.example.org'});let reject,calls=0;f.h.native.Linking={openURL:()=>{calls++;return new Promise((_,no)=>{reject=no;});}};
+ f.render();await flushJobs();let root=f.render();labelled(root,'Search Anna’s Archive for A Book').onPress();labelled(root,'Search Anna’s Archive for A Book').onPress();assert.equal(calls,1);
+ reject(Error('No browser'));await flushJobs();root=f.render();assert.match(renderedText(root),/browser could not be opened/);f.h.unmount();
 });
 test('structured book headings stay original and Contents can jump to a chapter in the second source block', () => {
  const contents={version:1,id:'toc',title:'Contents',depth:0},chapter={version:1,id:'chapter-one',title:'Chapter 1: First light',depth:0};

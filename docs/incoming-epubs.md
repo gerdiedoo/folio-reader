@@ -4,14 +4,30 @@ Browse book details include **Search Anna’s Archive**, which opens the system
 browser with the selected title and author. It is an external search, not a
 verified download source. Folio does not fetch files or check availability there.
 
-In 1.1.1, the address beside the search action opens an address selector. The
-default is the user-supplied `https://annasarchive.io/`; the previous
-`https://annas-archive.org/` remains selectable. Users can save another base HTTPS
-address. The choice is stored locally for the reading space and confirmed before
-the selector closes. **Open site** opens the draft address in the browser without
-saving it, so users can check it on their own network. These choices are addresses,
-not an independently verified mirror list. The cloud development environment
-cannot check their live availability.
+In 1.1.5, **Search addresses** holds a removable list rather than two fixed
+presets. A previously entered custom address migrates into a selected row; the
+two former default domains are removed. Save address adds/selects a row without
+closing the chooser. Tap a saved row to select it, or its trash icon to remove it.
+Deleting the selected address clears the selection; the next book search opens
+the chooser. A saved empty list stays empty after restarting.
+
+Addresses save locally per reading space, with read-back confirmation and queued
+edits. Invalid input stays editable. An uncertain storage write pauses editing
+until Reload confirms what was saved. No Supabase schema change is needed.
+
+**Find addresses** requests `https://open-slum.org/` on the user's device, only
+when explicitly pressed. It reads Anna-brand HTTPS links from HTML, embedded
+link data, or visible hostnames, and offers them as suggestions to save. It does
+not substitute guessed mirrors or claim that every listed address works on the
+user's network. **open-slum.org ↗** opens the actual directory in the system
+browser; users can paste a base HTTPS address if automatic reading fails.
+**Open site** opens a draft or selected site without saving the draft.
+
+The cloud environment returned HTTP 403 for open-slum.org, so its live contents
+and current page structure could not be verified here. Regression fixtures cover
+link parsing, cancellation, directory errors, saved rows, migration, selection,
+removal, write failures, and empty-list persistence. Current directory availability
+and browser/provider behavior need checking on the phone.
 
 On Android, download an EPUB, then choose **Open with Folio** or **Share → Folio**
 (**Folio Dev** when testing the development app). Android grants access to that
