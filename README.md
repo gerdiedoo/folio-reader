@@ -1,6 +1,4 @@
-# Folio – Expo (React Native)
-
-Native port of the Google AI Studio "Folio" reader (Vite + React + Tailwind + Supabase).
+# Folio
 
 ## Run it
 
