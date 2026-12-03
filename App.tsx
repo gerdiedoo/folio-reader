@@ -104,9 +104,9 @@ function getLocalDateKey(): string {
   return `${today.getFullYear()}-${month}-${day}`;
 }
 
-type PortableJob = { kind: 'export'; includeOriginals: boolean } | { kind: 'restore'; backup: PreparedBackup; preferences: boolean; recoverMatching?: boolean } | { kind: 'remove'; bookIds: readonly string[] };
+type PortableJob = { kind: 'export'; includeOriginals: boolean } | { kind: 'restore'; backup: PreparedBackup; preferences: boolean; recoverMatching?: boolean } | { kind: 'remove'; bookIds: readonly string[]; recoveryIds?: readonly string[] };
 interface ReadingSpaceProps { user: UserProfile | null; scope: string; hasLegacyData: boolean; authError?: string; onClearAuthError?: () => void }
-function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob }: ReadingSpaceProps & { onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[]) => Promise<BookRemovalResult> }) {
+function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob }: ReadingSpaceProps & { onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult> }) {
   const storage = useMemo(() => createReplicatedStore(createLocalStore(scope), randomUUID, Boolean(user)), [scope]);
   const { loadJSON, removeBookFiles, saveJSON, savePages } = storage;
   const epubSources = useEpubSourcePreferences(storage);
@@ -836,8 +836,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     } finally { savingCover.current = false; }
   };
 
-  const handleRemoveBooks = async (bookIds: readonly string[]): Promise<BookRemovalResult> => {
-    if (!spaceActive.current || !bookIds.length || bookIds.some(id => !booksRef.current.some(item => item.id === id))) return { removed: false, message: 'A selected book is no longer available in this Library. Check your selection.' };
+  const handleRemoveBooks = async (bookIds: readonly string[], recoveryIds: readonly string[] = []): Promise<BookRemovalResult> => {
+    if (!spaceActive.current || (!bookIds.length && !recoveryIds.length) || bookIds.some(id => !booksRef.current.some(item => item.id === id)) || recoveryIds.some(id => !recoveryBooks.some(item => item.id === id))) return { removed: false, message: 'A selected book is no longer available in this Library. Check your selection.' };
     if (savingCover.current) return { removed: false, message: 'The book changes are still saving. Try removal again shortly.' };
     if (removingBook.current) return { removed: false, message: 'Another book removal is still in progress. Try again shortly.' };
     if (libraryLoadState.current !== 'ready') {
@@ -855,7 +855,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     }
     removingBook.current = true;
     try {
-      return await onRemovalJob([...new Set(bookIds)]);
+      return await onRemovalJob([...new Set(bookIds)], [...new Set(recoveryIds)]);
     } finally { removingBook.current = false; }
   };
 
@@ -1164,7 +1164,7 @@ function ReadingSpace(props: ReadingSpaceProps) {
           await importPortableBackup(storage, job.backup, job.preferences, job.recoverMatching);
           if (active) { setMessage(job.recoverMatching ? 'Safety copy recovered. Matching editions retain their current progress and saved work.' : 'Safety copy restored as separate books and saved work.'); setPhase('done'); }
         } else if (job?.kind === 'remove') {
-          const titles = await removeBooksWithRecovery(storage, job.bookIds);
+          const titles = await removeBooksWithRecovery(storage, job.bookIds, job.recoveryIds);
           let filesRemain = true;
           try { filesRemain = (await createLibraryStore(storage).cleanupFiles(storage.removeBookFiles)).pendingFileRemovals.length > 0; } catch { /* Retry on reopening. */ }
           const result = { removed: true, message: `${titles.length === 1 ? `“${titles[0]}”` : `${titles.length} books`} removed on this device.${filesRemain ? ' Some local files still need cleanup.' : ''}` };
@@ -1187,9 +1187,9 @@ function ReadingSpace(props: ReadingSpaceProps) {
     if (running.current) return;
     running.current = true; setPhase('working'); setJob(next);
   };
-  const requestRemoval = (bookIds: readonly string[]): Promise<BookRemovalResult> => {
+  const requestRemoval = (bookIds: readonly string[], recoveryIds: readonly string[] = []): Promise<BookRemovalResult> => {
     if (running.current) return Promise.resolve({ removed: false, message: 'Another library operation is still in progress.' });
-    return new Promise(resolve => { removalReply.current = resolve; requestJob({ kind: 'remove', bookIds: [...bookIds] }); });
+    return new Promise(resolve => { removalReply.current = resolve; requestJob({ kind: 'remove', bookIds: [...bookIds], recoveryIds: [...recoveryIds] }); });
   };
   if (phase === 'ready') return <FolioApp {...props} onPortableJob={requestJob} onRemovalJob={requestRemoval} />;
   return <View style={[styles.app, styles.center, { padding: 24, gap: 16 }]}>

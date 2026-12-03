@@ -1015,6 +1015,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <Text accessibilityRole="alert" style={{ color: colors.onSurface }}>Your saved position could not be matched to this book file. Open Contents to choose a passage.</Text>
           </View>}
           <View style={styles.flowRow}>
+            <View pointerEvents="none" style={styles.flowTrack} />
             {flowOptions.map((o) => {
               const active = flowMode === o.id;
               return (
@@ -1025,10 +1026,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   accessibilityLabel={`${o.label} reading mode`}
                   disabled={settingsStatus !== 'ready'}
                   accessibilityState={{ selected: active, ...(settingsStatus !== 'ready' ? { disabled: true } : {}) }}
-                  style={[styles.flowBtn, active && { backgroundColor: colors.primaryContainer }]}
+                  style={styles.flowBtn}
                 >
-                  <Icon name={o.icon} size={15} color={active ? colors.onPrimaryContainer : colors.muted} />
-                  <Text style={[styles.flowText, { color: active ? colors.onPrimaryContainer : colors.muted }]}>{o.label}</Text>
+                  <View pointerEvents="none" style={[styles.flowFace, active && { backgroundColor: colors.primaryContainer }]}>
+                    <Icon name={o.icon} size={14} color={active ? colors.onPrimaryContainer : colors.muted} />
+                    <Text style={[styles.flowText, { color: active ? colors.onPrimaryContainer : colors.muted }]}>{o.label}</Text>
+                  </View>
                 </Pressable>
               );
             })}
@@ -1471,7 +1474,7 @@ const createStyles = (colors: Pick<AppPalette, 'onSurface' | 'muted' | 'surfaceC
   emptyTitle: { ...type.headlineSm, color: colors.onSurface, textAlign: 'center' },
   emptyBody: { ...type.bodyMd, color: colors.muted, textAlign: 'center', maxWidth: 300 },
 
-  hud: { zIndex: 20, paddingBottom: 8, gap: 8 },
+  hud: { zIndex: 20, paddingBottom: 4, gap: 4 },
   hudTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   hudBook: { ...type.labelMd, color: colors.onSurface },
   hudChapter: { ...type.bodySm, color: colors.muted },
@@ -1484,18 +1487,11 @@ const createStyles = (colors: Pick<AppPalette, 'onSurface' | 'muted' | 'surfaceC
     justifyContent: 'space-between',
     paddingBottom: 4,
   },
-  flowRow: { flexDirection: 'row', backgroundColor: colors.surfaceContainer, padding: 3, borderRadius: 12, gap: 3 },
-  flowBtn: {
-    minHeight: 48,
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 7,
-    borderRadius: 9,
-  },
-  flowText: { ...type.labelMd },
+  flowRow: { flexDirection: 'row', gap: 2 },
+  flowTrack: { position: 'absolute', top: 8, bottom: 8, left: 0, right: 0, backgroundColor: colors.surfaceContainer, borderRadius: 8 },
+  flowBtn: { minHeight: 48, flex: 1, paddingVertical: 8, justifyContent: 'center' },
+  flowFace: { minHeight: 30, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 3, paddingHorizontal: 6, borderRadius: 6 },
+  flowText: { ...type.labelMd, fontSize: 12, lineHeight: 18 },
   drawer: {
     backgroundColor: colors.surfaceLow,
     borderRadius: 12,

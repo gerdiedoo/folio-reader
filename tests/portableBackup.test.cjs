@@ -348,3 +348,32 @@ test('portable copies remap reading-copy ancestry while keeping completion dates
  const backup=await inspectPortableBackup(await buildPortableBackup(source,assets,true));const f=store();await restorePortableBackup(f.storage,backup,fileStore(),false,'ancestry');
  const saved=await readBackupSnapshot(f.storage);assert.equal(saved.books[1].readingCopyOf,saved.books[0].id);assert.equal(saved.books[1].completedAt,'2026-11-21T00:00:00Z');assert.equal(saved.lexicon[0].nextReviewAt,'2026-12-01T00:00:00Z');
 });
+
+const recoveryEntry=(id='["the missing book","an author"]')=>({id,title:'The missing book',author:'An author',reason:'Original EPUB unavailable',progressPercent:62,currentPage:17});
+test('re-import records can be removed without file IDs or account tombstones and remain gone after reopening',async()=>{
+ const f=await removalFixture(),first=recoveryEntry(),other=recoveryEntry('["other","author"]');f.set('libraryRecoveryBooks',[first,other]);
+ const before=await readBackupSnapshot(f.storage);assert.deepEqual(await removeBooksWithRecovery(f.storage,[],[first.id,first.id]),[first.title]);
+ assert.deepEqual(f.get('libraryRecoveryBooks'),[other]);await recoverPortableRestore(f.storage);assert.deepEqual(f.get('libraryRecoveryBooks'),[other]);
+ assert.deepEqual(await readBackupSnapshot(f.storage),before);const library=await createLibraryStore(f.storage).load();assert.deepEqual(library.removedBookIds,[]);assert.deepEqual(library.pendingFileRemovals,[]);
+});
+for(const stage of ['libraryArchive','highlightArchive','lexiconArchive','bookmarks','settingsArchive','goal','libraryRecoveryBooks']){
+ test(`mixed normal/re-import removal rolls forward after an interrupted ${stage} write`,async()=>{
+  const f=await removalFixture(),entry=recoveryEntry(),untouched=recoveryEntry('["other","author"]');f.set('libraryRecoveryBooks',[entry,untouched]);f.fail(stage);
+  await assert.rejects(removeBooksWithRecovery(f.storage,['a'],[entry.id]));assert.equal(await hasPendingRestore(f.storage),true);
+  await recoverPortableRestore(f.storage);await recoverPortableRestore(f.storage);
+  assert.deepEqual((await readBackupSnapshot(f.storage)).books.map(book=>book.id),['other']);assert.deepEqual(f.get('libraryRecoveryBooks'),[untouched]);
+  const library=await createLibraryStore(f.storage).load();assert.deepEqual(library.removedBookIds,['a']);assert.deepEqual(library.pendingFileRemovals.map(item=>item.id),['a']);assert.equal(await hasPendingRestore(f.storage),false);
+ });
+}
+test('invalid or stale re-import selection and failed journal writes never erase another saved record',async()=>{
+ for(const ids of [['gone'],[''],[null]]){
+  const f=await removalFixture();f.set('libraryRecoveryBooks',[recoveryEntry()]);const before=JSON.stringify([...f.data]);await assert.rejects(removeBooksWithRecovery(f.storage,['a'],ids));assert.equal(JSON.stringify([...f.data]),before);
+ }
+ const f=await removalFixture(),entry=recoveryEntry();f.set('libraryRecoveryBooks',[entry]);const before=JSON.stringify([...f.data]);f.fail('restoreJournal');await assert.rejects(removeBooksWithRecovery(f.storage,[],[entry.id]));assert.equal(JSON.stringify([...f.data]),before);
+});
+test('re-import keys cannot collide with book IDs and corrupt recovery data stays untouched',async()=>{
+ const f=await removalFixture();f.set('libraryRecoveryBooks',[recoveryEntry('a')]);await removeBooksWithRecovery(f.storage,[],['a']);assert.deepEqual(f.get('libraryRecoveryBooks'),[]);assert.ok((await createLibraryStore(f.storage).load()).books.some(book=>book.id==='a'));
+ for(const bad of [null,{},[{id:'a',title:'A'}],[recoveryEntry(),recoveryEntry()]]){
+  const invalid=await removalFixture();invalid.set('libraryRecoveryBooks',bad);const before=JSON.stringify([...invalid.data]);await assert.rejects(removeBooksWithRecovery(invalid.storage,[],['a']));assert.equal(JSON.stringify([...invalid.data]),before);
+ }
+});
