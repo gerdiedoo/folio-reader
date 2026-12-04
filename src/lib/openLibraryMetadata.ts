@@ -1,7 +1,9 @@
+import { languageIso } from './browseFilters';
 import type { CatalogBook, CatalogPage, CatalogSort } from './catalog';
 import { record } from './catalogProviders';
 import { CatalogError } from './catalogRequest';
 
+export type DiscoverySort = CatalogSort | 'most-popular';
 export const DISCOVERY_PAGE_SIZE = 18;
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && Boolean(v.trim())).map(v => v.trim()) : [];
 export const discoveryText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -9,14 +11,16 @@ const literal = (value: string) => discoveryText(value).slice(0, 120).trim();
 export function openLibraryCover(id: unknown): string {
   return Number.isSafeInteger(id) && Number(id) > 0 ? `https://covers.openlibrary.org/b/id/${id}-L.jpg?default=false` : '';
 }
-const fields = 'key,title,author_name,cover_i,first_publish_year,edition_count,ia';
-export const isDiscoveryLanding = (query: string, topic: string, sort: CatalogSort = 'popular') => !literal(query) && !topic.trim() && sort !== 'descending';
+const fields = 'key,title,author_name,cover_i,first_publish_year,edition_count,ia,language';
+export const isDiscoveryLanding = (query: string, topic: string, sort: DiscoverySort = 'popular') => !literal(query) && !topic.trim() && sort !== 'descending' && sort !== 'most-popular';
 export function discoveryLandingUrl(page: number, period: 'now' | 'daily' = 'now'): string {
   return `https://openlibrary.org/trending/${period}.json?${new URLSearchParams({ limit: String(DISCOVERY_PAGE_SIZE), page: String(page), fields })}`;
 }
-export function discoverySearchUrl(query: string, topic: string, page: number, sort: CatalogSort = 'popular'): string {
+export function discoverySearchUrl(query: string, topic: string, page: number, sort: DiscoverySort = 'popular', language = 'any'): string {
   const params = new URLSearchParams({ q: literal(query) || (topic ? `subject:"${literal(topic)}"` : '*:*'), fields, limit: String(DISCOVERY_PAGE_SIZE), page: String(page) });
-  if (sort === 'descending') params.set('sort', 'new');
+  if (languageIso(language)) params.set('language', languageIso(language));
+  if (sort === 'most-popular') params.set('sort', 'readinglog');
+  else if (sort === 'descending') params.set('sort', 'new');
   else if (!query.trim()) params.set('sort', 'editions');
   params.set('spellcheck_count', '0');
   return `https://openlibrary.org/search.json?${params}`;
@@ -36,7 +40,7 @@ export function parseDiscoveryPage(value: unknown, page = 1): CatalogPage {
     const id = doc.key.slice(7), authors = strings(doc.author_name);
     books.push({ id: `openlibrary-${id}`, source: 'openlibrary', catalogKind: 'work', openLibraryWorkId: id, sourceRecordId: id,
       title: doc.title.trim(), author: authors.join(', ') || 'Unknown Author', authors, coverUrl: openLibraryCover(doc.cover_i),
-      epubUrl: '', epubEditions: [], downloads: 0, subjects: [], languages: strings(doc.language).slice(0, 12),
+      epubUrl: '', epubEditions: [], downloads: 0, subjects: [], languages: strings(doc.language).slice(0, 200),
       publicationYear: Number.isSafeInteger(doc.first_publish_year) ? Number(doc.first_publish_year) : undefined,
       editionCount: Number.isSafeInteger(doc.edition_count) && Number(doc.edition_count) > 0 ? Number(doc.edition_count) : undefined,
       archiveIds: strings(doc.ia).filter(id => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$/.test(id)).slice(0, 3),

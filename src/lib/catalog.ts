@@ -3,6 +3,7 @@ import type { ReadingPosition } from '../types';
 import { loadJSON, saveJSON } from './localStore';
 import type { LocalStore } from './localStore';
 
+import { browseLanguage } from './browseFilters';
 import { starterBooks } from '../data/freeBooks';
 import { archiveEpubLinks, archiveSearchUrl, gutenbergBook, parseArchivePage, parseGutenbergPage, parseStandardPage, standardEpubLinks, standardSearchUrl, sourceUrl } from './catalogProviders';
 import { CatalogError, catalogCancelled, catalogRequest } from './catalogRequest';
@@ -125,7 +126,7 @@ export const TOPICS: CatalogTopic[] = [
 // ---------------------------------------------------------------------------
 
 export async function searchCatalog(
-  opts: { query?: string; topic?: string; page?: number; sort?: CatalogSort; source?: CatalogSource; googleBooksKey?: string | null },
+  opts: { query?: string; topic?: string; page?: number; sort?: CatalogSort; language?: string; source?: CatalogSource; googleBooksKey?: string | null },
   signal?: AbortSignal
 ): Promise<CatalogPage> {
   if (signal?.aborted) throw catalogCancelled();
@@ -134,12 +135,16 @@ export async function searchCatalog(
   const topic = opts.topic ?? '';
   const pageNumber = Number.isSafeInteger(opts.page) && opts.page! > 0 ? opts.page! : 1;
   const sort = opts.sort ?? 'popular';
-  if (extraSource(source)) return searchExtraCatalog(source, query, topic, pageNumber, sort, { googleBooksKey: opts.googleBooksKey }, signal);
+  const language = opts.language === undefined ? undefined : browseLanguage(opts.language);
+  if (language && language !== 'any' && language !== 'en' && ['standard', 'wikisource'].includes(source)) return { books: [], total: 0, hasMore: false, noticeKind: 'info', notice: `${source === 'standard' ? 'Standard Ebooks' : 'English Wikisource'} offers English editions. Choose English or Any language, or another source.` };
+  if (extraSource(source)) return searchExtraCatalog(source, query, topic, pageNumber, sort, { googleBooksKey: opts.googleBooksKey, language }, signal);
   const params = new URLSearchParams({ languages: 'en', mime_type: EPUB_MIME, sort, page: String(pageNumber) });
+  if (language === 'any') params.delete('languages');
+  else if (language) params.set('languages', language);
   if (query) params.set('search', query);
   if (topic) params.set('topic', topic);
   const url = source === 'standard' ? standardSearchUrl(query, topic, pageNumber, sort)
-    : source === 'archive' ? archiveSearchUrl(query, topic, pageNumber, sort) : `${API}?${params}`;
+    : source === 'archive' ? archiveSearchUrl(query, topic, pageNumber, sort, language) : `${API}?${params}`;
   const cached = pageCache.get(url);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) return cached.page;
   try {
@@ -157,7 +162,7 @@ export async function searchCatalog(
     const reason = error instanceof Error ? error.message : 'The source could not be reached.';
     if (cached) return { ...cached.page, notice: `Showing a previously loaded catalog. ${reason}` };
     if (source === 'gutenberg') {
-      const books = starterBooks(query, topic);
+      const books = starterBooks(query, topic).filter(book => !language || language === 'any' || language === 'en');
       return { books, hasMore: false, total: books.length, notice: `Gutenberg’s live catalog is unavailable. Showing matches from a small starter collection; downloads still require a connection. ${reason}` };
     }
     throw error;

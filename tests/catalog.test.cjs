@@ -377,3 +377,19 @@ test('Feedbooks handles optional OpenSearch parameters with the standard one-bas
  }});
  assert.equal((await f.searchCatalog({source:'feedbooks',query:'classic'})).books.length,1);
 });
+
+test('Gutenberg language choices reach the server and Any language removes the old English restriction',async()=>{
+ const requests=[],f=fixture({fetcher:async url=>{requests.push(new URL(url));return response(gutPage());}});
+ await f.searchCatalog({query:'language check',source:'gutenberg',language:'fr'});assert.equal(requests.at(-1).searchParams.get('languages'),'fr');
+ await f.searchCatalog({query:'language check',source:'gutenberg',language:'any'});assert.equal(requests.at(-1).searchParams.has('languages'),false);
+});
+test('Archive and Google apply the chosen language in their provider queries',async()=>{
+ const requests=[],f=fixture({fetcher:async url=>{requests.push(new URL(url));return response(String(url).includes('googleapis')?{totalItems:1,items:[freeGoogle()]}:{response:{numFound:0,docs:[]}});}});
+ await f.searchCatalog({source:'archive',language:'fr',query:'Livre'});assert.match(requests.at(-1).searchParams.get('q'),/language:"fr" OR language:"fre" OR language:"French"/);
+ await f.searchCatalog({source:'google',language:'fr',googleBooksKey:'synthetic-key-01234567890123456789'});assert.equal(requests.at(-1).searchParams.get('langRestrict'),'fr');
+});
+test('English-only sources do not silently return English EPUBs under another language filter',async()=>{
+ const requests=[],f=fixture({fetcher:async url=>{requests.push(url);throw Error('Unexpected request');}});
+ for(const source of ['standard','wikisource']){const result=await f.searchCatalog({source,language:'fr'});assert.deepEqual(result.books,[]);assert.equal(result.hasMore,false);assert.match(result.notice,/English/);}
+ assert.equal(requests.length,0);
+});

@@ -191,3 +191,22 @@ test('an explicit deeper EPUB check searches later provider pages with a bounded
  const pages=[];const f=fixture({search:async opts=>{pages.push(opts.page);return {books:opts.page===2?[edition(opts.source)]:[],hasMore:true,total:50};}});
  const result=await f.checkSource(work(), 'gutenberg',undefined,{}, {pages:3});assert.equal(result.state,'available');assert.deepEqual(pages,[1,2,3]);
 });
+
+test('Most popular uses Open Library reading-log ranking and the selected language on every page',async()=>{
+ const f=fixture();for(const page of [1,2]){
+  await f.search({query:'Frankenstein',source:'all',sort:'most-popular',language:'en',page});
+  const url=new URL(f.events.at(-1)[1]);assert.equal(url.pathname,'/search.json');assert.equal(url.searchParams.get('sort'),'readinglog');assert.equal(url.searchParams.get('language'),'eng');assert.equal(url.searchParams.get('page'),String(page));assert.match(url.searchParams.get('fields'),/language/);
+ }
+ const french=new URL(discoverySearchUrl('', 'Fiction',1,'most-popular','fr'));assert.equal(french.searchParams.get('language'),'fre');assert.equal(french.searchParams.get('sort'),'readinglog');
+ const any=new URL(discoverySearchUrl('Book','',1,'most-popular','any'));assert.equal(any.searchParams.has('language'),false);
+});
+test('English trending retains the lightweight feed, excludes other/unknown languages and preserves real pagination',async()=>{
+ const f=fixture({metadata:async url=>({works:Array.from({length:18},(_,i)=>doc(i+1,{language:i===0?['eng']:i===1?['fra']:[]}))})});
+ const english=await f.search({language:'en'});assert.deepEqual(english.books.map(book=>book.id),['openlibrary-OL1W']);assert.equal(english.hasMore,true);assert.equal(english.total,null);assert.equal(new URL(f.events[0]?.[1]??discoveryLandingUrl(1)).pathname,'/trending/now.json');
+ const french=await f.search({language:'fr',page:2});assert.deepEqual(french.books.map(book=>book.id),['openlibrary-OL2W']);
+ const all=await f.search({language:'any'});assert.equal(all.books.length,18);
+});
+test('source browsing forwards language while mapping popularity to the provider-supported order',async()=>{
+ const f=fixture();await f.search({source:'gutenberg',query:'Book',language:'fr',sort:'most-popular',page:2});
+ const request=f.events.find(event=>event[0]==='search')[1];assert.equal(request.language,'fr');assert.equal(request.sort,'popular');assert.equal(request.page,2);
+});

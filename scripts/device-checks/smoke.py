@@ -175,9 +175,16 @@ def check_library_search():
 
 def check_free_books_controls():
     tap('Browse books')
+    tap('Choose book language',contains=True)
+    assert find('Book language: English').get('selected')=='true', 'Browse must default to English'
+    tap('Book language: French');tap('Choose book language',contains=True)
+    assert find('Book language: French').get('selected')=='true', 'Language choice was not applied'
+    tap('Book language: English')
     field='Search books by title or author'
     tap(field);focused_field(field);type_text(field,'shelley')
-    tap('Sort books',contains=True);tap('Sort books by Title')
+    tap('Sort books',contains=True);tap('Sort books by Most popular');tap('Sort books',contains=True)
+    assert find('Sort books by Most popular').get('selected')=='true', 'Most popular was not selected'
+    tap('Sort books by Title')
     field_text(field,'shelley')
     tap('Choose book subjects',contains=True);find('All subjects');tap('Close book filters')
     field_text(field,'shelley')
@@ -523,7 +530,7 @@ def run():
     screenshot('09-archive-search-results')
     tap('Open book details for Folio device journey by Folio test fixture');find('Read Folio device journey')
     check_reimport_removal()
-    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart','native reader palette pixels after theme changes','warm VIEW and cold SEND EPUB imports','incoming duplicate suppression','single and selected re-import removal persists across restart'],'talkback':'requires phone testing','book':before['id']},indent=2))
+    (OUT/'result.json').write_text(json.dumps({'passed':True,'checks':['combined Library reading summary and large-text capture','Library bookmark chip opens saved passages','native import','Library title/author search and typing focus','Library missing-result recovery','two/three-column grid with search retained','free-books English default, language filter, Most popular, search and column controls','encrypted synthetic Google Books key save, process restart and removal','rich reader render','bookmark persistence control','scroll close/reopen position','process restart position','reflection creation and restart','large text rendering capture','global archive book results and navigation','finished filter and Continue Reading exclusion','finished status and annual count survive restart','explicit return to Reading','title and author editing with cover changes across restart','native reader palette pixels after theme changes','warm VIEW and cold SEND EPUB imports','incoming duplicate suppression','single and selected re-import removal persists across restart'],'talkback':'requires phone testing','book':before['id']},indent=2))
 try:run()
 except Exception as error:
     try:

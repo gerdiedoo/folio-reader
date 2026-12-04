@@ -140,7 +140,7 @@ export function feedbooksPage(source: string, base: string): { page: CatalogPage
     const image = entryLinks.find(l => ['http://opds-spec.org/image', 'http://opds-spec.org/image/thumbnail'].includes(String(l['@_rel'])));
     books.push({ id: `feedbooks-${id}`, source: 'feedbooks', sourceRecordId: id, title: atomText(entry.title),
       author: list(entry.author).filter(record).map(a => atomText(a.name)).filter(Boolean).join(', ') || 'Unknown Author',
-      coverUrl: sourceUrl(image?.['@_href'], FEEDBOOKS_HOSTS, base), epubUrl, downloads: 0, subjects: [], description: atomText(entry.summary || entry.content) });
+      coverUrl: sourceUrl(image?.['@_href'], FEEDBOOKS_HOSTS, base), epubUrl, downloads: 0, subjects: [], description: atomText(entry.summary || entry.content), languages: strings(entry.language ?? entry['@_lang'] ?? feed.language ?? feed['@_lang']) });
   }
   const sections = list(feed.entry).filter(record).flatMap(entry => list(entry.link).filter(record))
     .filter(l => l['@_rel'] === 'subsection' || l['@_rel'] === 'http://opds-spec.org/sort/popular').map(l => sourceUrl(l['@_href'], FEEDBOOKS_HOSTS, base)).filter(Boolean);

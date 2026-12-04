@@ -1,3 +1,4 @@
+import { browseLanguage } from './browseFilters';
 import type { CatalogBook, CatalogPage } from './catalog';
 import { withArchiveLock } from './archiveQueue';
 
@@ -8,8 +9,8 @@ interface CacheStorage {
 }
 export interface SavedDiscoveryPage { page: CatalogPage; savedAt: number }
 export interface DiscoveryPageCache {
-  read(url: string): Promise<SavedDiscoveryPage | undefined>;
-  write(url: string, page: CatalogPage): Promise<void>;
+  read(url: string, language?: string): Promise<SavedDiscoveryPage | undefined>;
+  write(url: string, page: CatalogPage, language?: string): Promise<void>;
 }
 const KEY = 'catalog.openlibrary.pages';
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -20,7 +21,7 @@ function validUrl(value: unknown): value is string {
   try {
     const url = new URL(value);
     return url.origin === 'https://openlibrary.org' && ['/search.json', '/trending/now.json', '/trending/daily.json'].includes(url.pathname) && !url.username && !url.password &&
-      [...url.searchParams.keys()].every(key => ['q', 'fields', 'limit', 'page', 'sort', 'spellcheck_count'].includes(key));
+      [...url.searchParams.keys()].every(key => ['q', 'fields', 'limit', 'page', 'sort', 'spellcheck_count', 'language'].includes(key));
   } catch { return false; }
 }
 /** Store public work metadata only, never source downloads or reader credentials. */
@@ -34,7 +35,7 @@ function publicPage(value: unknown): CatalogPage | undefined {
     const coverUrl = typeof book.coverUrl === 'string' && /^https:\/\/covers\.openlibrary\.org\/b\/id\/[1-9]\d*-L\.jpg\?default=false$/.test(book.coverUrl) ? book.coverUrl : '';
     books.push({ id: book.id as string, openLibraryWorkId: book.openLibraryWorkId, sourceRecordId: book.openLibraryWorkId,
       source: 'openlibrary', catalogKind: 'work', title: book.title.slice(0, 500), author: book.author.slice(0, 500), authors: strings(book.authors),
-      coverUrl, epubUrl: '', epubEditions: [], downloads: 0, subjects: [], languages: strings(book.languages),
+      coverUrl, epubUrl: '', epubEditions: [], downloads: 0, subjects: [], languages: strings(book.languages, 200),
       archiveIds: strings(book.archiveIds, 3).filter(id => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$/.test(id)),
       publicationYear: Number.isSafeInteger(book.publicationYear) ? Number(book.publicationYear) : undefined,
       editionCount: Number.isSafeInteger(book.editionCount) && Number(book.editionCount) > 0 ? Number(book.editionCount) : undefined,
@@ -54,23 +55,25 @@ export function createDiscoveryPageCache(storage: Partial<CacheStorage>, clock =
       if (!object(entry) || !validUrl(entry.url) || typeof entry.savedAt !== 'number' || !Number.isFinite(entry.savedAt) ||
         entry.savedAt > clock() + 60000 || clock() - entry.savedAt > MAX_AGE) return [];
       const page = publicPage(entry.page);
-      return page ? [{ url: entry.url, savedAt: entry.savedAt, page }] : [];
+      return page ? [{ url: entry.url, language: typeof entry.language === 'string' ? browseLanguage(entry.language) : 'any', savedAt: entry.savedAt, page }] : [];
     });
   };
   return {
-    read: url => locked(async () => {
+    read: (url, language = 'any') => locked(async () => {
+      language = browseLanguage(language);
       if (!validUrl(url)) return undefined;
       try {
-        const saved = (await readEntries()).find(entry => entry.url === url);
+        const saved = (await readEntries()).find(entry => entry.url === url && entry.language === language);
         return saved ? { page: saved.page, savedAt: saved.savedAt } : undefined;
       } catch { return undefined; }
     }),
-    write: (url, page) => locked(async () => {
+    write: (url, page, language = 'any') => locked(async () => {
+      language = browseLanguage(language);
       if (!validUrl(url)) return;
       const clean = publicPage(page);
       if (!clean) return;
       const entries = await readEntries();
-      await io.saveJSONStrict(KEY, { version: 1, pages: [{ url, savedAt: clock(), page: clean }, ...entries.filter(entry => entry.url !== url)].slice(0, 12) });
+      await io.saveJSONStrict(KEY, { version: 1, pages: [{ url, language, savedAt: clock(), page: clean }, ...entries.filter(entry => entry.url !== url || entry.language !== language)].slice(0, 12) });
     }),
   };
 }
