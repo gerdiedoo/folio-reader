@@ -584,8 +584,8 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     <View>
       <ScrollView horizontal accessibilityLabel="EPUB source filters" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
         {renderShelfChip(palette, 'All books', source === 'all' && !checkedOnly, () => { setCheckedOnly(false); setSource('all'); })}
-        {renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); if (sortBy === 'mostPopular') setSortBy('popularity'); }, !checkedEnabled)}
-        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => browseSource(item.id), !sourceEnabled(sources, item.id)))}
+        {checkedEnabled && renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); if (sortBy === 'mostPopular') setSortBy('popularity'); })}
+        {EPUB_SOURCES.filter(item => sourceEnabled(sources, item.id)).map(item => renderShelfChip(palette, item.label, source === item.id, () => browseSource(item.id)))}
       </ScrollView>
       {source === 'google' && <Pressable onPress={() => setKeySetupOpen(true)} disabled={!downloads && !!active}
         accessibilityRole="button" accessibilityLabel="Google Books setup" accessibilityState={{ disabled: !!active }} style={styles.smallAction}>

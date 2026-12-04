@@ -144,6 +144,8 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
     await t.test('community publishing, readlist visibility and list moderation across two accounts', () => {
       const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612040001_community.sql'), 'utf8');
       sql(migration);
+      const passages = fs.readFileSync(path.join(root, 'supabase/migrations/202612040003_list_passages.sql'), 'utf8');
+      sql(passages);
       const list = '12345678-0000-4000-8000-000000000001';
       const key = "'openlibrary-OL123W','Example','Author'";
       sql(role(A, `
@@ -155,6 +157,13 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         insert into reader_lists(id,name) values ('${list}','Short novels');
         insert into reader_list_books(list_id,book_key,title,author) values ('${list}',${key}) on conflict do nothing;
       `));
+      sql(role(A, `
+        insert into reader_list_passages(list_id,entry_id,kind,book_title,body) values
+          ('${list}','one','highlight','Example','A passage'), ('${list}','one','note','Example','My reflection');
+        insert into reader_list_passages(list_id,entry_id,kind,book_title,body) values
+          ('${list}','one','note','Example','Updated reflection') on conflict(list_id,entry_id,kind) do update set body=excluded.body;
+      `));
+      sql(passages);
       sql(migration); // Existing records survive an operator retry.
       sql(role(B, `
         insert into reader_profiles(handle) values ('second_reader');
@@ -162,6 +171,10 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         ${check("(select count(*)=1 from reader_reviews where rating=5 and body='Read it twice')", 'Review unavailable')}
         ${check("(select count(*)=1 from reader_lists join reader_profiles using(user_id) where handle='first_reader')", 'Profile list unavailable')}
         ${check('(select count(*)=1 from reader_list_books)', 'List books unavailable')}
+        ${check("(select count(*)=1 from reader_list_passages where body='Updated reflection')", 'Published note unavailable')}
+        ${denied(`insert into reader_list_passages values ('${list}','other','note','Example','Unauthorized')`)}
+        update reader_list_passages set body='Unauthorized';
+        delete from reader_list_passages;
         insert into reader_comments(list_id,body) values ('${list}','Good choice.');
         ${denied(`insert into reader_list_books(list_id,book_key,title,author) values ('${list}','forged','x','x')`)}
         ${denied(`insert into reader_comments(user_id,list_id,body) values ('${A}','${list}','forged')`)}
@@ -174,6 +187,9 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         ${check('(select count(*)=1 from reader_comments)', 'Comment unavailable')}
         ${check('(select count(*)=1 from reader_list_books)', 'Another user removed a book')}
         ${check('(select count(*)=1 from reader_reviews where rating=5)', 'Another user edited a review')}
+        ${check("(select count(*)=2 from reader_list_passages where body <> 'Unauthorized')", 'Another reader modified a list passage')}
+        delete from reader_list_passages where list_id='${list}' and kind='note';
+        ${check("(select count(*)=1 from reader_list_passages where kind='highlight')", 'Removing a note affected its highlight')}
         update reader_profiles set share_readlist=true;
         delete from reader_comments where list_id='${list}';
       `));
@@ -181,6 +197,7 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
       sql(role(A, `update reader_profiles set share_readlist=false; delete from reader_lists where id='${list}';`));
       sql(role(B, check('(select count(*)=0 from reader_readlist)', 'Readlist remained public') +
         check('(select count(*)=0 from reader_list_books)', 'Orphaned list book') +
+        check('(select count(*)=0 from reader_list_passages)', 'Orphaned shared passage') +
         check('(select count(*)=0 from reader_comments)', 'Comment removal failed')));
       sql('set role anon; ' + denied('select * from reader_profiles') + ' reset role;');
     });
@@ -196,7 +213,7 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         ${check("(select count(*)=1 from reader_public_reviews where book_key='text-only' and rating is null and body='A good read.')", 'Guest review missing')}
         ${check("(select count(*)=1 from reader_public_reviews where book_key='openlibrary-OL123W' and rating=5 and handle='first_reader')", 'Pre-existing review missing')}
         ${check("(select array_agg(column_name::text order by ordinal_position) = array['book_key','title','author','handle','rating','body','created_at'] from information_schema.columns where table_schema='public' and table_name='reader_public_reviews')", 'Unexpected public fields')}
-        ${['reader_profiles','reader_reviews','reader_lists','reader_list_books','reader_comments','reader_readlist'].map(t => denied('select * from ' + t)).join('')}
+        ${['reader_profiles','reader_reviews','reader_lists','reader_list_books','reader_comments','reader_readlist','reader_list_passages'].map(t => denied('select * from ' + t)).join('')}
         ${denied("insert into reader_reviews(user_id,book_key,title,author,rating) values ('"+A+"','fake','Fake','Author',5)")}
         ${check("not has_table_privilege(current_user,'reader_public_reviews','INSERT') and not has_table_privilege(current_user,'reader_public_reviews','UPDATE') and not has_table_privilege(current_user,'reader_public_reviews','DELETE')", 'Guest write access')}
         reset role;`);

@@ -94,3 +94,15 @@ test('matching a reading-copy backup prefers exact metadata and rejects ambiguou
  assert.equal(matchingLibraryBackupEntry(imported,[copy,original]),original);
  assert.equal(matchingLibraryBackupEntry(imported,[original,{...original,currentPage:10}]),undefined);
 });
+
+test('a restored book retains its original add date even when no reading position was backed up', () => {
+  const addedAt = '2024-01-01T22:03:00.000Z';
+  const legacyId = 'epub-' + Date.parse(addedAt) + '-abcd';
+  const backup = libraryBackupEntry({ ...imported, id: legacyId });
+  assert.equal(backup.addedAt, addedAt);
+  const recovered = restoreLibraryProgress({ ...imported, addedAt: '2026-12-03' }, backup, []);
+  assert.equal(recovered.book.addedAt, addedAt);
+  const { formatAddedDate } = loadTypeScript(path.resolve(__dirname, '../src/lib/addedDate.ts'));
+  assert.equal(formatAddedDate('Added just now', legacyId.replace('epub-', 'hl-')), formatAddedDate(addedAt, 'new-id'));
+  assert.equal(formatAddedDate('Added just now', 'unknown'), 'Unknown');
+});

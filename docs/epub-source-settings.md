@@ -4,7 +4,7 @@ In Settings, swipe the category row to **Book sources**. Each switch controls
 whether Folio checks that provider in Browse book details. To check Standard
 Ebooks alone, leave its switch on and turn the other providers off.
 
-The same choices grey out and disable the provider's Browse filter. **All books**
+Browse shows a filter chip for each enabled provider. **All books**
 continues to use Open Library for catalog metadata and cover images. Disabling
 all EPUB providers keeps that catalog usable and shows a message in book details
 instead of starting availability requests. Manual EPUB imports and existing

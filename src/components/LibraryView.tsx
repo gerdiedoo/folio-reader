@@ -1,3 +1,4 @@
+import { formatAddedDate } from '../lib/addedDate';
 import { useBookDownloads } from '../lib/useBookDownloads';
 import { DownloadQueue } from './DownloadQueue';
 import { isBookFinished } from '../lib/bookStatus';
@@ -347,13 +348,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             book={selectedBook}
             style={selectedBook.coverStyle || globalCoverStyle}
             containerStyle={styles.detailsPageCover}
-            badge={
-              isBookFinished(selectedBook)
-                ? { kind: 'read' }
-                : hasReadingHistory(selectedBook)
-                ? { kind: 'percent', value: displayedBookProgress(selectedBook) }
-                : undefined
-            }
           />
           <Text accessibilityRole="header" style={styles.detailsTitle}>{selectedBook.title}</Text>
           <Text style={styles.detailsAuthor}>{selectedBook.author}</Text>
@@ -427,6 +421,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <View style={styles.detailsInfoRow}>
               <Text style={styles.detailsLabel}>Time remaining</Text>
               <Text style={styles.detailsValue}>{selectedBook.minutesLeft} min</Text>
+            </View>
+            <View style={styles.detailsInfoRow}>
+              <Text style={styles.detailsLabel}>Date added</Text>
+              <Text style={styles.detailsValue}>{formatAddedDate(selectedBook.addedAt, selectedBook.id)}</Text>
             </View>
             <View style={styles.detailsInfoRow}>
               <Text style={styles.detailsLabel}>Last read</Text>
@@ -521,10 +519,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }
                   badge={
                     viewMode === 'grid'
-                      ? { kind: 'percent', value: displayedBookProgress(b) }
-                      : isBookFinished(b)
-                      ? { kind: 'read' }
-                      : hasReadingHistory(b)
                       ? { kind: 'percent', value: displayedBookProgress(b) }
                       : undefined
                   }

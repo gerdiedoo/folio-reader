@@ -165,27 +165,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           })}
         </ScrollView>
 
-        {/* Preview is useful for font and theme choices; Reading Info stays compact. */}
-        {(activeTab === 'font' || activeTab === 'themes') && <View style={[styles.preview, { backgroundColor: paper.bg }]}>
-          <View style={styles.previewHead}>
-            <Text style={[styles.previewLabel, { color: paper.fg }]}>LIVE TYPOGRAPHY PREVIEW</Text>
-            <Text style={[styles.previewFont, { color: paper.fg }]}>
-              {local.font} · Size {metrics.fontSize}
-            </Text>
-          </View>
-          <Text
-            style={{
-              color: paper.fg,
-              fontFamily: readerFontFamily(local.font),
-              fontSize: metrics.fontSize,
-              lineHeight: metrics.lineHeight,
-            }}
-          >
-            “There is no frigate like a book to take us lands away, nor any coursers like a page of prancing poetry.”
-          </Text>
-          <Text style={[styles.previewAuthor, { color: paper.fg }]}>— Emily Dickinson</Text>
-        </View>}
-
         {activeTab === 'font' && (
           <>
             {/* Typeface */}
@@ -378,6 +357,26 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </View>
           </View>
         )}
+
+        {(activeTab === 'font' || activeTab === 'themes') && <View style={[styles.preview, { backgroundColor: paper.bg }]}>
+          <View style={styles.previewHead}>
+            <Text style={[styles.previewLabel, { color: paper.fg }]}>LIVE TYPOGRAPHY PREVIEW</Text>
+            <Text style={[styles.previewFont, { color: paper.fg }]}>
+              {local.font} · Size {metrics.fontSize}
+            </Text>
+          </View>
+          <Text
+            style={{
+              color: paper.fg,
+              fontFamily: readerFontFamily(local.font),
+              fontSize: metrics.fontSize,
+              lineHeight: metrics.lineHeight,
+            }}
+          >
+            “There is no frigate like a book to take us lands away, nor any coursers like a page of prancing poetry.”
+          </Text>
+          <Text style={[styles.previewAuthor, { color: paper.fg }]}>— Emily Dickinson</Text>
+        </View>}
 
         {activeTab === 'info' && (
           <View style={styles.card}>

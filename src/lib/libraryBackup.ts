@@ -1,3 +1,4 @@
+import { recordedAddedAt } from './addedDate';
 import type { Book, BookContentPage, ReadingPosition } from '../types';
 import type { LibraryBackupEntry } from './catalog';
 import { applyReadingPosition } from './readingPosition';
@@ -40,7 +41,7 @@ export function libraryBackupEntry(book: Book, gutenbergId?: number): LibraryBac
   const anchor = book.readingPosition?.anchor;
   return readLibraryBackupEntry({ title: book.title, author: book.author, gutenbergId,
     currentPage: book.currentPage, progressPercent: book.progressPercent, currentChapter: book.currentChapter,
-    currentLoc: book.currentLoc, isFinished: book.isFinished, addedAt: book.addedAt, completedAt: book.completedAt,
+    currentLoc: book.currentLoc, isFinished: book.isFinished, addedAt: recordedAddedAt(book.addedAt, book.id), completedAt: book.completedAt,
     ...(fingerprint(book.documentFingerprint) ? { documentFingerprint: book.documentFingerprint } : {}),
     ...(validSourceAnchor(anchor) && anchor.edition === book.documentFingerprint ? { readingPosition: book.readingPosition } : {}),
   });
@@ -50,8 +51,13 @@ export type BackupProgressResult = { book: Book; restored: true } | { book: Book
 /** Resolve against imported text. Never apply another edition's synthetic page number. */
 export function restoreLibraryProgress(book: Book, entry: LibraryBackupEntry, pages: readonly BookContentPage[]): BackupProgressResult {
   // Completion belongs to the matching work; it does not supply a reading location.
-  if (typeof entry.isFinished === 'boolean' && (backupBookKey(book) === backupBookKey(entry) ||
-    fingerprint(book.documentFingerprint) && entry.documentFingerprint === book.documentFingerprint)) book = { ...book, isFinished: entry.isFinished, ...(entry.completedAt ? { completedAt: entry.completedAt } : {}) };
+  const hasMetadata = !!entry.addedAt || typeof entry.isFinished === 'boolean';
+  if (hasMetadata && (backupBookKey(book) === backupBookKey(entry) ||
+    (fingerprint(book.documentFingerprint) && entry.documentFingerprint === book.documentFingerprint))) {
+    book = { ...book, ...(entry.addedAt ? { addedAt: entry.addedAt } : {}),
+      ...(typeof entry.isFinished === 'boolean' ? { isFinished: entry.isFinished } : {}),
+      ...(entry.completedAt ? { completedAt: entry.completedAt } : {}) };
+  }
   const saved = entry.readingPosition, anchor = saved?.anchor;
   if (!validSourceAnchor(anchor)) return { book, restored: false, reason: 'missing-anchor' };
   if (!fingerprint(book.documentFingerprint) || entry.documentFingerprint !== book.documentFingerprint || anchor.edition !== book.documentFingerprint) return { book, restored: false, reason: 'different-edition' };

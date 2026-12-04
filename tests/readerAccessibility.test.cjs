@@ -8,7 +8,7 @@ const ts = require('typescript');
 
 // Exercise the actual components' native event handlers and exposed properties.
 // This lightweight hook harness does not simulate native focus or TalkBack speech.
-function harness({ runEffects = false, reducedMotion: initialReducedMotion = true, moduleMocks = {} } = {}) {
+function harness({ runEffects = false, reducedMotion: initialReducedMotion = true, readContext, moduleMocks = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Map();
@@ -29,6 +29,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
   };
   const react = {
     ...React,
+    ...(readContext ? { useContext: readContext } : {}),
     useMemo: memo,
     useCallback: (fn, deps) => memo(() => fn, deps),
     useEffect(fn, deps) {
@@ -1036,34 +1037,21 @@ function notebookHarness(overrides = {}) {
   return { h, NotebookView, props, messages };
 }
 
-test('Notebook retains a new quote draft on failed save, blocks duplicates, and closes only after confirmed save', async () => {
-  let resolve, calls = 0;
-  const f = notebookHarness({ onAddHighlight: () => { calls++; return new Promise(ok => { resolve = ok; }); } });
-  let root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'Quote text').onChangeText('My exact draft'); root = f.h.render(f.NotebookView, f.props);
-  const saving = labelled(root, 'Save new highlight').onPress();
-  labelled(root, 'Save new highlight').onPress();
-  root = f.h.render(f.NotebookView, f.props);
-  assert.equal(calls, 1);
-  assert.equal(labelled(root, 'Save new highlight').disabled, true);
-  assert.equal(labelled(root, 'Quote text').value, 'My exact draft');
-  assert.equal(f.messages.length, 0);
-  resolve(false); await saving; root = f.h.render(f.NotebookView, f.props);
-  assert.equal(labelled(root, 'Quote text').value, 'My exact draft');
-  assert.equal(f.messages.length, 0);
-  const retry = labelled(root, 'Save new highlight').onPress(); resolve(true); await retry;
-  root = f.h.render(f.NotebookView, f.props);
-  assert.ok(!elements(root).some(node => node.props?.accessibilityLabel === 'Quote text'));
-  assert.deepEqual(f.messages, ['Highlight saved on this device']);
+test('Notebook offers saved entries for list sharing and omits manual quote creation', () => {
+  const entry = savedHighlight('one', { note: 'My reflection' });
+  const rendered = [];
+  const f = notebookHarness({ highlights: [entry], renderListAction: item => { rendered.push(item); return null; } });
+  const root = f.h.render(f.NotebookView, f.props);
+  assert.deepEqual(rendered, [entry]);
+  assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'New quote'), false);
   f.h.unmount();
 });
 
-test('Notebook read failures offer Retry and disable new quotes/export/upload without claiming an empty archive', () => {
+test('Notebook read failures offer Retry and disable export/upload without claiming an empty archive', () => {
   let retried = false;
   const f = notebookHarness({ highlightStatus: 'error', highlightNotice: 'Saved highlights could not be loaded.', onRetryHighlights: () => { retried = true; } });
   const root = f.h.render(f.NotebookView, f.props);
-  for (const label of ['New quote', 'Export notes', 'Upload current records']) assert.equal(labelled(root, label).disabled, true);
+  for (const label of ['Export notes', 'Upload current records']) assert.equal(labelled(root, label).disabled, true);
   assert.ok(!elements(root).some(node => node.props?.children === 'No highlights recorded yet.'));
   labelled(root, 'Retry loading saved highlights').onPress();
   assert.equal(retried, true);
@@ -1286,11 +1274,10 @@ test('mastery ratings stay pending until confirmed and a failed save keeps the r
   h.unmount();
 });
 
-test('unreadable vocabulary disables export/upload and offers Retry without blocking note creation', () => {
+test('unreadable vocabulary disables export/upload and offers Retry', () => {
   let retried = false;
   const f = notebookHarness({ vocabularyStatus: 'error', vocabularyNotice: 'Saved vocabulary could not be loaded.', onRetryVocabulary: () => { retried = true; } });
   const root = f.h.render(f.NotebookView, f.props);
-  assert.equal(labelled(root, 'New quote').disabled, false);
   for (const label of ['Export notes', 'Upload current records']) assert.equal(labelled(root, label).disabled, true);
   labelled(root, 'Retry loading saved vocabulary').onPress(); assert.equal(retried, true);
   f.h.unmount();
@@ -2106,7 +2093,8 @@ test('Library grid shows truthful percentage badges for unread and finished book
   assert.deepEqual(cover(root, 'Brook').badge, { kind: 'percent', value: 40 });
   labelled(root, 'List view').onPress(); root = f.render();
   assert.equal(cover(root, 'Unread').badge, undefined);
-  assert.deepEqual(cover(root, 'Amber').badge, { kind: 'read' });
+  assert.equal(cover(root, 'Amber').badge, undefined);
+  assert.equal(cover(root, 'Brook').badge, undefined);
   f.h.unmount();
 });
 
@@ -2118,6 +2106,7 @@ test('book details and Android back retain Library search; cover edit is a separ
   assert.equal(elements(row).some(node => node.type === 'BookCover' && node.props.onEdit), false);
   row.props.onPress(); assert.deepEqual(f.selected, ['Amber']);
   f.props.selectedBookId = 'Amber'; root = f.render();
+  assert.equal(elements(root).find(node => node.type === 'BookCover').props.badge, undefined);
   assert.ok(labelled(root, 'Read Amber')); assert.equal(f.h.hardwareBack(), true); assert.deepEqual(f.selected, ['Amber', null]);
   f.props.selectedBookId = null; root = f.render();
   assert.equal(labelled(root, 'Search Library by title or author').value, 'amber');
@@ -2418,7 +2407,6 @@ test('Notebook does not silently create a quote under another book when the sele
   labelled(root, 'Show Notebook entries for A book').onPress(); root = f.h.render(f.NotebookView, f.props);
   f.props.books = [{ id: 'other', title: 'Another book' }]; root = f.h.render(f.NotebookView, f.props);
   assert.ok(labelled(root, 'Filter Notebook by book: Selected book unavailable')); assert.match(renderedText(root), /Selected book unavailable/);
-  assert.equal(labelled(root, 'New quote').disabled, true); labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
   assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'Quote text'), false); f.h.unmount();
 });
 
@@ -2430,19 +2418,6 @@ test('Notebook filtering preserves a reflection draft and export counts include 
   assert.match(renderedText(root), /Export \( 2 \)/); assert.match(renderedText(root), /Search and entry filters do not limit the export/);
   labelled(root, 'Show all Notebook entries').onPress(); root = f.h.render(f.NotebookView, f.props);
   assert.equal(labelled(root, 'Reflection note').value, 'Unsaved reflection'); f.h.unmount();
-});
-
-test('manual quote keeps its chosen book through list reordering and retains a draft if that book disappears', async () => {
-  const calls = [];
-  const f = notebookHarness({ books: [{ id: 'book', title: 'A book', currentPage: 1 }, { id: 'other', title: 'Another book', currentPage: 2 }], onAddHighlight: async entry => { calls.push(entry); return true; } });
-  let root = f.h.render(f.NotebookView, f.props); labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'Quote text').onChangeText('Keep this quote');
-  f.props.books = [...f.props.books].reverse(); root = f.h.render(f.NotebookView, f.props);
-  await labelled(root, 'Save new highlight').onPress(); assert.equal(calls[0].bookId, 'book');
-  root = f.h.render(f.NotebookView, f.props); labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'Quote text').onChangeText('A pending quote'); f.props.books = f.props.books.filter(book => book.id !== 'other'); root = f.h.render(f.NotebookView, f.props);
-  assert.equal(labelled(root, 'Save new highlight').disabled, true); await labelled(root, 'Save new highlight').onPress();
-  assert.equal(calls.length, 1); assert.equal(labelled(root, 'Quote text').value, 'A pending quote'); assert.match(renderedText(root), /This book is unavailable. Your draft is kept/); f.h.unmount();
 });
 
 function settingsChoices(root, label) {
@@ -3465,9 +3440,9 @@ test('disabling a provider aborts its active request and ignores its late result
 test('disabled Browse filters cannot launch provider searches and all books remain available',async()=>{
  const f=catalogHarness();f.props.sourceSettings={status:'ready',enabled:['standard'],saving:false,error:null,toggle:async()=>true,retry(){}};
  f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.source,'all');
- const off=labelled(root,'Project Gutenberg');assert.equal(off.disabled,true);assert.equal(off.accessibilityState.disabled,true);off.onPress();f.render();await flushNative();assert.equal(f.calls.searches.length,1);
+ assert.equal(elements(root).some(n => n.props?.accessibilityLabel === 'Project Gutenberg'), false);
  labelled(root,'Standard Ebooks').onPress();f.render();await flushNative();assert.equal(f.calls.searches.at(-1).opts.source,'standard');
- const last=f.calls.searches.at(-1);f.props.sourceSettings={...f.props.sourceSettings,enabled:[]};root=f.render();await flushNative();root=f.render();assert.equal(last.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.source,'all');assert.equal(labelled(root,'Checked EPUBs').disabled,true);assert.equal(labelled(root,'All books').disabled,false);f.h.unmount();
+ const last=f.calls.searches.at(-1);f.props.sourceSettings={...f.props.sourceSettings,enabled:[]};root=f.render();await flushNative();root=f.render();assert.equal(last.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.source,'all');assert.equal(elements(root).some(n => n.props?.accessibilityLabel === 'Checked EPUBs'), false);assert.equal(labelled(root,'All books').disabled,false);f.h.unmount();
 });
 test('Settings exposes source choices separately from reading drafts and the reader sheet stays focused',()=>{
  const h=harness(),{SettingsSheet}=h.load('../src/components/SettingsSheet.tsx'),{INITIAL_SETTINGS}=h.load('../src/data/initialData.ts');
@@ -3709,4 +3684,39 @@ test('rating total requests an exact count of non-null stars scoped to the book 
   }
   total = null;
   await assert.rejects(community.ratingCount('other', false), /count unavailable/i);
+});
+
+test('publishing a notebook entry sends only the selected text and only after choosing a list', async () => {
+  const published = [];
+  const community = {
+    profile: async () => ({ handle: 'alice' }),
+    publishPassage: async (list, entry) => { published.push({ list, entry }); },
+  };
+  const actions = { me: 'owner', profile: { handle: 'alice' }, run: action => action(), open() {} };
+  const h = harness({ runEffects: true, readContext: () => actions, moduleMocks: {
+    '../lib/community': { community, PAGE_SIZE: 20 }, './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {},
+  } });
+  const { NotebookListEntry } = h.load('../src/components/CommunitySheet.tsx');
+  const entry = savedHighlight('one', { text: 'Passage', note: 'Reflection' });
+  const props = { entry, userId: 'owner', signIn: async () => {} };
+  labelled(h.render(NotebookListEntry, props), 'Add to list from A book').onPress();
+  const sheet = elements(h.render(NotebookListEntry, props)).find(n => n.type?.name === 'CommunitySheet');
+  h.unmount();
+  h.render(sheet.type, sheet.props); await flushNative();
+  const picker = elements(h.render(sheet.type, sheet.props)).find(n => n.type?.name === 'PublishPassage');
+  h.unmount();
+  const render = () => h.render(picker.type, picker.props);
+  const chooseList = root => elements(root).find(n => n.type?.name === 'Pages').props.item({ id: 'list', name: 'Favorites' }).props.onPress();
+  let root = render();
+  assert.deepEqual(published, []);
+  await chooseList(root);
+  elements(root).find(n => n.props?.label === 'Note').props.onPress();
+  root = render();
+  assert.equal(published.length, 1);
+  await chooseList(root);
+  assert.deepEqual(published, [
+    { list: 'list', entry: { entry_id: 'one', kind: 'highlight', body: 'Passage', book_title: 'A book' } },
+    { list: 'list', entry: { entry_id: 'one', kind: 'note', body: 'Reflection', book_title: 'A book' } },
+  ]);
+  h.unmount();
 });

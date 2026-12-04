@@ -5,6 +5,7 @@ export interface Reader { user_id: string; handle: string; share_readlist: boole
 export interface ReadingList { id: string; user_id: string; name: string; reader_list_books: SharedBook[]; reader_profiles: { handle: string } }
 export interface PublicReview extends SharedBook { handle: string; rating: number | null; body: string }
 export interface Review extends SharedBook { user_id: string; rating: number | null; body: string; reader_profiles: { handle: string } }
+export interface ListPassage { entry_id: string; kind: 'highlight' | 'note'; book_title: string; body: string }
 export interface Comment { id: string; user_id: string; body: string; reader_profiles: { handle: string } }
 export const PAGE_SIZE = 20;
 const range = (page: number): [number, number] => [page * PAGE_SIZE, (page + 1) * PAGE_SIZE];
@@ -40,6 +41,12 @@ export const community = {
     .order('created_at').order('book_key').range(...range(page)).returns<SharedBook[]>()),
   addBook: (id: string, book: SharedBook) => result(supabase.from('reader_list_books').upsert({ list_id: id, ...book }, { ignoreDuplicates: true })),
   removeBook: (id: string, key: string) => result(supabase.from('reader_list_books').delete().eq('list_id', id).eq('book_key', key)),
+  listPassages: (id: string, page: number) => result(supabase.from('reader_list_passages').select('entry_id,kind,book_title,body')
+    .eq('list_id', id).order('created_at').order('entry_id').order('kind').range(...range(page)).returns<ListPassage[]>()),
+  publishPassage: (id: string, passage: ListPassage) => result(supabase.from('reader_list_passages')
+    .upsert({ list_id: id, ...passage }, { onConflict: 'list_id,entry_id,kind' })),
+  removePassage: (id: string, passage: ListPassage) => result(supabase.from('reader_list_passages').delete()
+    .eq('list_id', id).eq('entry_id', passage.entry_id).eq('kind', passage.kind)),
   readlist: (owner: string, page: number) => result(supabase.from('reader_readlist').select(bookFields).eq('user_id', owner)
     .order('created_at', { ascending: false }).order('book_key').range(...range(page)).returns<SharedBook[]>()),
   saved: async (owner: string, key: string) => Boolean(await result(supabase.from('reader_readlist').select('book_key').eq('user_id', owner).eq('book_key', key).maybeSingle())),

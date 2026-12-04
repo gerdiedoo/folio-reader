@@ -3,15 +3,15 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { randomUUID } from 'expo-crypto';
 import { useAppTheme } from '../AppTheme';
 import { type } from '../theme';
-import { community, PAGE_SIZE, type Reader, type ReadingList, type Review } from '../lib/community';
+import { community, PAGE_SIZE, type ListPassage, type Reader, type ReadingList, type Review } from '../lib/community';
 import { BookMasthead, Jacket, JacketContext, ReviewRow, type CommunityJacket } from './CommunityArtwork';
 import type { CatalogBook } from '../lib/catalog';
-import type { Book } from '../types';
+import type { Book, HighlightEntry } from '../types';
 import { sharedBook, type SharedBook } from '../lib/communityBooks';
 import { Icon } from './ui/Icon';
 import { ModalShell } from './ui/ModalShell';
 
-type Route = { screen: 'home' } | { screen: 'profile'; owner: string; handle: string } | { screen: 'readlist'; owner: string; handle?: string }
+type Route = { screen: 'home' } | { screen: 'publish'; entry: HighlightEntry } | { screen: 'profile'; owner: string; handle: string } | { screen: 'readlist'; owner: string; handle?: string }
   | { screen: 'list'; list: ReadingList } | { screen: 'book'; book: SharedBook };
 type Actions = {
   me: string; profile: Reader | null; revision: number; busy: boolean;
@@ -251,11 +251,20 @@ function ListDetail({ list }: { list: ReadingList }) {
   const id = useRef<string | null>(null);
   const books = useCallback((p: number) => community.listBooks(list.id, p), [list.id]);
   const comments = useCallback((p: number) => community.comments(list.id, p), [list.id]);
+  const passages = useCallback((p: number) => community.listPassages(list.id, p), [list.id]);
   const own = me === list.user_id;
   return <>
     <Button label={'By @' + list.reader_profiles.handle} onPress={() => open({ screen: 'profile', owner: list.user_id, handle: list.reader_profiles.handle })} />
-    <Label heading>Books</Label><Pages grid load={books} empty={own ? 'Tap the rating count on a book in Library or Browse to add it here.' : 'This list is empty.'} item={b =>
+    <Label heading>Books</Label><Pages grid load={books} empty={own ? 'Tap the rating count on a book in Library or Browse to add it here.' : 'No books in this list.'} item={b =>
       <ShelfBook key={b.book_key} book={b} remove={own ? () => run(() => community.removeBook(list.id, b.book_key), 'Book removed.') : undefined} />} />
+    <Label heading>Highlights and notes</Label>
+    <Pages load={passages} empty={own ? 'Choose Add to list on a highlight or note in Notebook.' : 'No shared passages.'}
+      item={entry => <View key={entry.kind + entry.entry_id} style={styles.group}>
+        <Label heading>{entry.book_title}</Label>
+        <Label>{entry.kind === 'highlight' ? 'Highlight' : 'Note'}</Label>
+        <Label>{entry.body}</Label>
+        {own && <Button label={'Remove ' + entry.kind + ' from list'} onPress={() => run(() => community.removePassage(list.id, entry), 'Removed from list.')} />}
+      </View>} />
     <Label heading>Comments</Label>
     <Pages load={comments} empty="No comments yet." item={c => <View key={c.id}><Tile title={'@' + c.reader_profiles.handle} caption={c.body}
       onPress={() => open({ screen: 'profile', owner: c.user_id, handle: c.reader_profiles.handle })} />
@@ -265,7 +274,7 @@ function ListDetail({ list }: { list: ReadingList }) {
         const key = id.current ??= randomUUID();
         run(() => community.comment(key, list.id, me, body.trim()), 'Comment posted.', () => { setBody(''); id.current = null; });
       }} /></View> : <CreateProfile />}
-    {own && <Button label="Delete list" onPress={() => Alert.alert('Delete this list?', 'Its book entries and comments will also be removed.', [
+    {own && <Button label="Delete list" onPress={() => Alert.alert('Delete this list?', 'Its books, shared passages and comments will also be removed.', [
       { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => run(() => community.deleteList(list.id, me), 'List deleted.', back) },
     ])} />}
   </>;
@@ -323,6 +332,39 @@ export function CommunityEntry({ library, userId, signIn }: EntryProps) {
   </Pressable>{open && <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={() => setOpen(false)} />}</>;
 }
 
+export function NotebookListEntry({ entry, userId, signIn }: Pick<EntryProps, 'userId' | 'signIn'> & { entry: HighlightEntry }) {
+  const [open, setOpen] = useState(false);
+  const palette = useAppTheme();
+  return <><Pressable accessibilityRole="button" accessibilityLabel={'Add to list from ' + entry.bookTitle}
+    onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}>
+    <Text style={[type.labelMd, { color: palette.primary }]}>Add to list</Text>
+  </Pressable>{open && <CommunitySheet userId={userId} signIn={signIn} initial={{ screen: 'publish', entry }} close={() => setOpen(false)} />}</>;
+}
+
+function PublishPassage({ entry }: { entry: HighlightEntry }) {
+  const { me, profile, run, open } = useActions();
+  const [kind, setKind] = useState<ListPassage['kind']>('highlight');
+  const lists = useCallback((page: number) => community.lists(me, page), [me]);
+  const body = kind === 'note' ? entry.note : entry.text;
+  if (!profile) return <CreateProfile />;
+  return <>
+    <Label heading>{entry.bookTitle}</Label>
+    {!!entry.note?.trim() && <View style={styles.row}>
+      <Button label="Highlight" selected={kind === 'highlight'} primary={kind === 'highlight'} onPress={() => setKind('highlight')} />
+      <Button label="Note" selected={kind === 'note'} primary={kind === 'note'} onPress={() => setKind('note')} />
+    </View>}
+    <Label>{body}</Label>
+    <Label>Choose a list to publish this copy. Other signed-in readers can see the text above.</Label>
+    <Pages load={lists} empty="Create a list to share this passage." item={list =>
+      <Tile key={list.id} title={list.name} caption={'Publish ' + kind + ' here'} onPress={() => {
+        if (!body?.trim()) return;
+        run(() => community.publishPassage(list.id, { entry_id: entry.id, kind, body, book_title: entry.bookTitle }),
+          'Added to list.', () => open({ screen: 'list', list }));
+      }} />} />
+    <CreateList />
+  </>;
+}
+
 function useRatingCount(key: string | undefined, signedIn: boolean, revision: number) {
   return useLoad(useCallback(() => key ? community.ratingCount(key, signedIn) : Promise.resolve(undefined), [key, signedIn]), revision);
 }
@@ -375,7 +417,7 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close }: { l
   const open = (r: Route) => { setFeedback(''); setStack(s => [...s, r]); };
   const back = () => { setFeedback(''); if (stack.length === 1) close(); else setStack(s => s.slice(0, -1)); };
   const route = stack[stack.length - 1];
-  const title = route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? route.list.name : route.screen === 'profile' ? 'Reader profile'
+  const title = route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? route.list.name : route.screen === 'profile' ? 'Reader profile'
     : route.screen === 'readlist' ? route.owner === userId ? 'My readlist' : '@' + route.handle + '’s readlist' : 'Community';
   return <ModalShell align="bottom" maxWidth={560} onClose={() => { if (!pending.current) back(); }}>
     <JacketContext.Provider value={jackets}><ActionsContext.Provider value={{ me: userId ?? '', profile: profile.value ?? null, run, open, back, revision, busy }}>
@@ -387,8 +429,10 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close }: { l
       </View>
       <ScrollView key={stack.length} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
         {!!feedback && <Text accessibilityLiveRegion="polite" style={[type.labelLg, { color: palette.primary }]}>{feedback}</Text>}
-        {!userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
+        {!userId && route.screen === 'publish' ? <Button label="Sign in to share a passage" onPress={() => run(signIn)} />
+          : !userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
           : profile.value === undefined ? <Wait {...profile} />
+          : route.screen === 'publish' ? <PublishPassage entry={route.entry} />
           : route.screen === 'home' ? <Home />
           : route.screen === 'profile' ? <Profile owner={route.owner} />
           : route.screen === 'readlist' ? <Readlist owner={route.owner} />

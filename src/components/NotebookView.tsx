@@ -9,12 +9,11 @@ import type { createAccountRepository } from '../lib/cloudAccount';
 import { colors, F, NAV_SPACE, type } from '../theme';
 import { AppPalette, useAppTheme } from '../AppTheme';
 import { Book, HighlightEntry, LexiconEntry, SourceAnchor } from '../types';
-import { HIGHLIGHT_COLORS, highlightTextStyle } from '../lib/highlights';
+import { highlightTextStyle } from '../lib/highlights';
 import { browseNotebook, type NotebookFilter } from '../lib/notebookBrowser';
 import { Chip } from './ui/Chip';
 import { Icon } from './ui/Icon';
-import { choiceAppearance, choiceStyles } from './ui/choiceStyles';
-import { ModalShell } from './ui/ModalShell';
+import { formatAddedDate } from '../lib/addedDate';
 
 interface NotebookViewProps {
   cloud: ReturnType<typeof createAccountRepository>;
@@ -32,7 +31,7 @@ interface NotebookViewProps {
   onJumpToReader: (bookId: string, pageNumber: number, anchor?: SourceAnchor) => void;
   onAddReflectionNote: (highlightId: string, noteText: string) => Promise<boolean>;
   onDeleteHighlight: (id: string) => Promise<boolean>;
-  onAddHighlight: (hl: Omit<HighlightEntry, 'id' | 'dateAdded'>) => Promise<boolean>;
+  renderListAction?: (entry: HighlightEntry) => React.ReactNode;
   onOpenFlashcard: (item: LexiconEntry) => void;
   showToast: (msg: string) => void;
   bottomInset: number;
@@ -61,7 +60,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
   onJumpToReader,
   onAddReflectionNote,
   onDeleteHighlight,
-  onAddHighlight,
+  renderListAction,
   onOpenFlashcard,
   showToast,
   bottomInset,
@@ -91,20 +90,11 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
   const vocabularyUnavailable = vocabularyStatus !== 'ready' || vocabularyBusy;
   const archivesUnavailable = notesUnavailable || vocabularyUnavailable;
 
-  const [isNewHighlightOpen, setIsNewHighlightOpen] = useState(false);
-  const [quoteBookId, setQuoteBookId] = useState<string | null>(null);
-  const [newQuoteText, setNewQuoteText] = useState('');
-  const [newQuoteNote, setNewQuoteNote] = useState('');
-  const [newQuoteColor, setNewQuoteColor] = useState(HIGHLIGHT_COLORS[0]);
-
   const uploadPending = useRef(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const selectedBook = selectedBookId === 'all' ? undefined : books.find((b) => b.id === selectedBookId);
   const selectedBookLabel = selectedBookId === 'all' ? 'All Books' : selectedBook?.title ?? 'Selected book unavailable';
-  // Never attach a quote to a different book if its selected book disappears.
-  const targetBook = selectedBookId === 'all' ? books[0] : selectedBook;
-  const quoteBook = books.find(book => book.id === quoteBookId);
   const { bookHighlights, bookLexicon, highlights: filteredHighlights, lexicon: filteredLexicon } = useMemo(
     () => browseNotebook(books, highlights, lexicon, { bookId: selectedBookId, filter: activeFilter, query: searchQuery }),
     [books, highlights, lexicon, selectedBookId, activeFilter, searchQuery],
@@ -133,7 +123,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
     : hasSearch ? 'Try other words, or clear your search and filters.'
     : activeFilter === 'notes' ? 'Add a reflection to a saved highlight.'
     : activeFilter === 'lexicon' ? 'Save a word from the reader to build your vocabulary.'
-    : 'Save a passage while reading, or add a new quote.';
+    : 'Save a passage while reading to see it here.';
   const resetBrowsing = () => { setSearchQuery(''); setActiveFilter('all'); setSelectedBookId('all'); setIsBookPickerOpen(false); };
   const bookChoices = [
     { id: 'all', title: 'All Books' },
@@ -150,7 +140,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
       md += `### Highlight ${idx + 1} (${h.chapter}, p. ${h.page})\n`;
       md += `> "${h.text}"\n\n`;
       if (h.note) md += `**Reader Marginalia**: ${h.note}\n\n`;
-      md += `*Color: ${h.colorName} • ${h.dateAdded}*\n\n`;
+      md += `*Color: ${h.colorName} • ${formatAddedDate(h.dateAdded, h.id)}*\n\n`;
     });
 
     if (bookLexicon.length > 0) {
@@ -209,26 +199,6 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
     showToast(`Pronouncing: ${word}`);
   };
 
-  const handleCreateHighlight = async () => {
-    if (!newQuoteText.trim() || !quoteBook || notesUnavailable) return;
-    const saved = await writeHighlight(() => onAddHighlight({
-      bookId: quoteBook.id,
-      bookTitle: quoteBook.title,
-      chapter: quoteBook.currentChapter,
-      page: quoteBook.currentPage,
-      loc: quoteBook.currentLoc,
-      colorName: newQuoteColor.name,
-      colorHex: newQuoteColor.hex,
-      text: newQuoteText.trim(),
-      note: newQuoteNote.trim() || undefined,
-    }));
-    if (!saved) return;
-    setNewQuoteText('');
-    setNewQuoteNote('');
-    setIsNewHighlightOpen(false);
-    showToast('Highlight saved on this device');
-  };
-
   const filters: { id: NotebookFilter; label: string; icon?: React.ComponentProps<typeof Icon>['name'] }[] = [
     { id: 'all', label: 'All Entries' },
     { id: 'highlights', label: 'Highlights' },
@@ -242,23 +212,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >
-      {/* Title row */}
-      <View style={styles.titleRow}>
-        <Text accessibilityRole="header" style={styles.title}>Notebook</Text>
-        <Pressable
-          onPress={() => { if (!notesUnavailable && targetBook) { setQuoteBookId(targetBook.id); setIsNewHighlightOpen(true); } }}
-          disabled={notesUnavailable || !targetBook}
-          accessibilityRole="button"
-          accessibilityLabel="New quote"
-          accessibilityState={{ disabled: notesUnavailable || !targetBook }}
-          style={choiceStyles.target}
-        >
-          <View style={[choiceStyles.face, choiceAppearance(colors, true)]} pointerEvents="none">
-            <Icon name="add" size={18} color={colors.onPrimaryContainer} />
-            <Text style={styles.newBtnText}>New Quote</Text>
-          </View>
-        </Pressable>
-      </View>
+      <Text accessibilityRole="header" style={styles.title}>Notebook</Text>
 
       {highlightStatus === 'loading' ? <Text accessibilityLiveRegion="polite" style={styles.hubBody}>Loading saved highlights…</Text> : null}
       {highlightNotice ? <View style={styles.hub}>
@@ -444,8 +398,9 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
             </Pressable>
           )}
 
+          {renderListAction?.(hl)}
           <View style={styles.cardFoot}>
-            <Text style={styles.date}>{hl.dateAdded}</Text>
+            <Text style={styles.date}>{formatAddedDate(hl.dateAdded, hl.id)}</Text>
             <View style={styles.footActions}>
               <Pressable onPress={() => handleCopyQuote(hl.text)} hitSlop={6} accessibilityLabel="Copy quote">
                 <Icon name="content_copy" size={18} color={colors.muted} />
@@ -551,81 +506,13 @@ export const NotebookView: React.FC<NotebookViewProps> = ({
       </View>
       {onReviewConflicts && <Pressable accessibilityRole="button" accessibilityLabel="Review account conflicts" onPress={onReviewConflicts} style={{ minHeight: 48, padding: 16, justifyContent: 'center' }}><Text style={{ color: colors.primary }}>Review conflicting versions</Text></Pressable>}
 
-      {/* New highlight dialog */}
-      {isNewHighlightOpen && (
-        <ModalShell onClose={() => setIsNewHighlightOpen(false)} maxWidth={420}>
-          <View style={styles.dlgHead}>
-            <Text style={styles.dlgTitle}>Record New Highlight</Text>
-            <Pressable onPress={() => { if (!savingHighlight) setIsNewHighlightOpen(false); }} disabled={savingHighlight} accessibilityRole="button" accessibilityLabel="Close new quote" style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="close" size={20} color={colors.muted} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
-            {quoteBook ? <Text style={styles.meta}>Filed under: {quoteBook.title}</Text>
-              : <Text accessibilityRole="alert" style={styles.hubBody}>This book is unavailable. Your draft is kept; close this dialog and choose a book before saving.</Text>}
-            <TextInput
-              multiline
-              value={newQuoteText}
-              accessibilityLabel="Quote text"
-              editable={!savingHighlight}
-              onChangeText={setNewQuoteText}
-              placeholder="Paste or write the quote..."
-              placeholderTextColor={colors.muted}
-              style={[styles.dlgInput, { minHeight: 90 }]}
-            />
-            <TextInput
-              multiline
-              value={newQuoteNote}
-              accessibilityLabel="Quote reflection"
-              editable={!savingHighlight}
-              onChangeText={setNewQuoteNote}
-              placeholder="Personal note or thought..."
-              placeholderTextColor={colors.muted}
-              style={[styles.dlgInput, { minHeight: 64 }]}
-            />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              {HIGHLIGHT_COLORS.map((c) => (
-                <Pressable
-                  key={c.name}
-                  onPress={() => setNewQuoteColor(c)}
-                  disabled={savingHighlight}
-                  accessibilityLabel={c.label}
-                  style={[
-                    styles.colorDot,
-                    { backgroundColor: c.hex },
-                    newQuoteColor.name === c.name && { borderWidth: 2, borderColor: colors.primary },
-                  ]}
-                />
-              ))}
-            </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-              <Pressable onPress={() => setIsNewHighlightOpen(false)} disabled={savingHighlight} style={{ padding: 10 }}>
-                <Text style={styles.cancel}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleCreateHighlight}
-                disabled={!newQuoteText.trim() || !quoteBook || notesUnavailable}
-                accessibilityRole="button"
-                accessibilityLabel="Save new highlight"
-                accessibilityState={{ disabled: !newQuoteText.trim() || !quoteBook || notesUnavailable, busy: savingHighlight }}
-                style={[styles.saveNote, { paddingVertical: 10 }, !newQuoteText.trim() && { opacity: 0.5 }]}
-              >
-                <Text style={styles.saveNoteText}>{savingHighlight ? 'Saving…' : 'Save Highlight'}</Text>
-              </Pressable>
-            </View>
-          </ScrollView>
-        </ModalShell>
-      )}
-
     </ScrollView>
   );
 };
 
 const createStyles = (colors: AppPalette) => StyleSheet.create({
   scroll: { gap: 12, paddingTop: 4 },
-  titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   title: { ...type.headlineMd, color: colors.onSurface },
-  newBtnText: { ...type.labelMd, color: colors.onPrimaryContainer },
   smallAction: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   resultCount: { ...type.bodySm, color: colors.muted },
   searchBox: {
@@ -782,28 +669,6 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
   },
   hubBtnText: { ...type.labelMd },
 
-  dlgHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    backgroundColor: colors.surfaceLow,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.borderMid,
-  },
-  dlgTitle: { ...type.headlineSm, fontSize: 19, color: colors.onSurface },
-  dlgInput: {
-    backgroundColor: colors.white,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    padding: 12,
-    fontFamily: F.sans,
-    fontSize: 14,
-    color: colors.onSurface,
-    textAlignVertical: 'top',
-  },
-  colorDot: { width: 28, height: 28, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   codeScroll: { maxHeight: 260, backgroundColor: '#31302c', borderRadius: 10 },
   code: { fontFamily: F.mono, fontSize: 10.5, lineHeight: 15, color: '#f4f0e9', padding: 12 },
   statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

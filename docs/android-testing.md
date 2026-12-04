@@ -478,7 +478,7 @@ data. The per-account local archive is created automatically. No new SQL is need
 the existing step 6 migration is still required for signed-in cloud access.
 
 1. In Guest, import a disposable EPUB. Save a highlight and a reflection from the
-   reader, a manual quote from Notebook, and a passage from Line. Save should
+   reader and a passage from Line. Edit the reflection in Notebook. Save should
    remain pending until storage confirms it; repeated taps must not add duplicates.
    Confirm the success text says **on this device**. Reopen each draft after a
    reported save failure, if one occurs naturally: it must not be cleared or
@@ -499,7 +499,7 @@ the existing step 6 migration is still required for signed-in cloud access.
    only on a disposable book; notes for a different book must remain. Deletion
    markers do not promise that other devices lose their server copies.
 5. If loading saved notes fails, Notebook must show the persistent notice and
-   Retry action, disable New Quote/export/upload, and avoid an empty-archive claim.
+   Retry action, disable export and upload, and avoid an empty-archive claim.
    Reader Save should explain the load problem and keep the selection/draft.
    Do not corrupt actual app data to reproduce this: malformed/null storage is
    covered by tests. Repeated failure may require recovery, not a reset.
@@ -861,7 +861,7 @@ pending until an APK is requested.
 See [Notebook behavior and limits](notebook-browsing.md). This step remains local;
 no APK is built until requested. When a later APK includes it:
 
-1. Check the compact Notebook title, New Quote action, search and book selector.
+1. Check the compact Notebook title, search and book selector.
    Search for words in quotes, reflections, vocabulary context and chapter/book
    titles. Try mixed case, accent-free spellings, multiple terms and punctuation.
    Clear search should retain the selected book and entry filter.
@@ -874,9 +874,10 @@ no APK is built until requested. When a later APK includes it:
    retry controls should remain available. Do not corrupt files to force failures;
    automated tests inject these states safely.
 4. Start a reflection, type a draft, search so the card is hidden, then show all
-   entries. The draft should remain. In a manual quote dialog, review Filed under
-   before saving; it should retain that book if the Library list changes. If the
-   book becomes unavailable, save should disable and retain the quote draft.
+   entries. The draft should remain. With a signed-in test account, use **Add to list** to
+   publish the highlight or the note. View the list from a second account and
+   verify that only the chosen text appears. Remove the copy from the list and
+   check the original entry in Notebook.
 5. Export should count both scoped highlights and vocabulary, regardless of the
    visible search/filter. Upload should still explain that it sends the reading
    space's current records. Verify a disposable export before using important data.

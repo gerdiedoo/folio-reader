@@ -33,6 +33,8 @@ works in Expo Go; no custom native code.
 
 6. Apply the [guest reviews migration](supabase/migrations/202612040002_guest_reviews.sql) after the Community migration. Guests can read published ratings and reviews under **Library → Community** or by tapping the rating count on a book. Main and Dev each show content from their own project.
 
+7. Apply the [list passages migration](supabase/migrations/202612040003_list_passages.sql) to enable sharing highlights and notes. In Notebook, choose **Add to list**, select the text to publish, and choose a list. Signed-in readers can see that copy. Its owner can remove it from the list.
+
 ## What changed from the web version
 
 | Web | Native |

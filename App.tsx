@@ -30,7 +30,7 @@ import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
-import { CommunityEntry, BookRatingEntry } from './src/components/CommunitySheet';
+import { CommunityEntry, BookRatingEntry, NotebookListEntry } from './src/components/CommunitySheet';
 import { sharedBook } from './src/lib/communityBooks';
 import { ProfileModal } from './src/components/ProfileModal';
 import { JumpTarget, ReaderView } from './src/components/ReaderView';
@@ -462,9 +462,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     try {
       const backup = await fetchLibraryBackup(user.id);
       const matchingEntry = matchingLibraryBackupEntry(book, backup ?? []);
-      if (!matchingEntry || !hasBackupReadingProgress(matchingEntry)) return book;
+      if (!matchingEntry) return book;
       const result = restoreLibraryProgress(book, matchingEntry, pages);
-      showToast(backupProgressNotice(result));
+      if (hasBackupReadingProgress(matchingEntry)) showToast(backupProgressNotice(result));
       return result.book;
     } catch (err) {
       console.warn(`Could not restore saved progress for "${book.title}":`, err);
@@ -997,7 +997,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onJumpToReader={handleJumpToReader}
             onAddReflectionNote={handleAddReflectionNote}
             onDeleteHighlight={handleDeleteHighlight}
-            onAddHighlight={handleAddHighlight}
+            renderListAction={entry => <NotebookListEntry entry={entry} userId={user?.id} signIn={handleGoogleSignIn} />}
             onOpenFlashcard={(item) => setFlashcardItem(item)}
             showToast={showToast}
             bottomInset={insets.bottom}
