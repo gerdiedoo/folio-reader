@@ -30,7 +30,7 @@ import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
-import { CommunityEntry } from './src/components/CommunitySheet';
+import { CommunityEntry, BookRatingEntry } from './src/components/CommunitySheet';
 import { sharedBook } from './src/lib/communityBooks';
 import { ProfileModal } from './src/components/ProfileModal';
 import { JumpTarget, ReaderView } from './src/components/ReaderView';
@@ -129,6 +129,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   }, storage.storageKey('bookmarks')), [storage]);
   const parseEpubFile = (uri: string, name: string) => parseEpubForStore(uri, name, storage);
   const loadAdded = () => loadAddedForStore(storage);
+  const resolveCommunityBook = useCallback(async (book: Book | CatalogBook) =>
+    sharedBook(book, 'epubUrl' in book || book.communityKey ? undefined : await loadAddedForStore(storage)), [storage]);
   const rememberAdded = (current: Record<string, string>, id: string, bookId: string) => rememberAddedForStore(current, id, bookId, storage);
   const insets = useSafeAreaInsets();
 
@@ -885,7 +887,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       />
 
       <Header
-        communityEntry={<CommunityEntry iconOnly library={books} userId={user?.id} signIn={handleGoogleSignIn} />}
+        communityEntry={<CommunityEntry library={books} userId={user?.id} signIn={handleGoogleSignIn} />}
         activeTab={activeTab}
         onTabChange={tab => { if (tab !== 'reading') { navigationGeneration.current++; setOpeningBookId(null); } setActiveTab(tab); }}
         onOpenSearch={() => activeTab === 'library' ? setLibrarySearchRequest(value => value + 1) : setIsSearchOpen(true)}
@@ -907,8 +909,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
-            renderCommunity={book => <CommunityEntry library={books} jacket={book} userId={user?.id} resolveBook={async () =>
-              sharedBook(book, 'epubUrl' in book || book.communityKey ? undefined : await loadAdded())} signIn={handleGoogleSignIn} />}
+            renderCommunity={book => <BookRatingEntry key={book.id} source={book} library={books} userId={user?.id} resolveBook={resolveCommunityBook} signIn={handleGoogleSignIn} />}
             sourceSettings={epubSources}
             bookmarkCount={bookmarks.length}
             onOpenBookmarks={() => setLibraryBookmarksOpen(true)}

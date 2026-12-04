@@ -5,6 +5,7 @@ import { useAppTheme } from '../AppTheme';
 import { type } from '../theme';
 import { community, PAGE_SIZE, type Reader, type ReadingList, type Review } from '../lib/community';
 import { BookMasthead, Jacket, JacketContext, ReviewRow, type CommunityJacket } from './CommunityArtwork';
+import type { CatalogBook } from '../lib/catalog';
 import type { Book } from '../types';
 import { sharedBook, type SharedBook } from '../lib/communityBooks';
 import { Icon } from './ui/Icon';
@@ -82,6 +83,37 @@ function Pages<T>({ load, item, empty, grid }: { grid?: boolean; load(page: numb
     </View>}
   </View>;
 }
+type ReviewPageProps<T> = { load(page: number): Promise<T[]>; item(review: T): React.ReactNode; empty: string; revision: number };
+
+// Keep each loaded batch mounted so expanding the feed preserves the rows already on screen.
+function ReviewBatch<T>({ load, item, empty, revision, page, preview, last, more }: ReviewPageProps<T> & {
+  page: number; preview: boolean; last: boolean; more(): void;
+}) {
+  const query = useCallback(() => load(page), [load, page]);
+  const state = useLoad(query, revision);
+  if (!state.value) return <Wait {...state} />;
+  const limit = preview ? 1 : PAGE_SIZE;
+  return <View style={styles.group}>
+    {page === 0 && !state.value.length && <Label>{empty}</Label>}
+    {state.value.slice(0, limit).map(item)}
+    {last && state.value.length > limit && <Button label="Show more reviews" onPress={more} />}
+  </View>;
+}
+
+function BookReviews<T>(props: ReviewPageProps<T>) {
+  const [expanded, setExpanded] = useState(false);
+  const [pages, setPages] = useState(1);
+  function more() {
+    if (expanded) setPages(n => n + 1);
+    else setExpanded(true);
+  }
+  return <View style={styles.group}>
+    {Array.from({ length: pages }, (_, page) => <ReviewBatch key={page} {...props} page={page} preview={!expanded}
+      last={page === pages - 1} more={more} />)}
+    {expanded && <Button label="Show fewer reviews" onPress={() => { setPages(1); setExpanded(false); }} />}
+  </View>;
+}
+
 function CreateProfile() {
   const { me, run } = useActions();
   const [handle, setHandle] = useState('');
@@ -147,13 +179,18 @@ function ReviewCard({ review, byBook }: { review: Review; byBook?: boolean }) {
     onPress={() => byBook ? open({ screen: 'profile', owner: review.user_id, handle: review.reader_profiles.handle })
       : open({ screen: 'book', book })} />;
 }
+function BookReviewHeading({ book, signedIn, revision }: { book: SharedBook; signedIn: boolean; revision: number }) {
+  const count = useRatingCount(book.book_key, signedIn, revision);
+  return <View style={styles.group}><BookMasthead book={book} /><Label>{ratingLabel(count.value, count.error)}</Label></View>;
+}
 function GuestReviews({ book, open, onSignIn }: { book?: SharedBook; open: Actions['open']; onSignIn(): void }) {
+  const Reviews = book ? BookReviews : Pages;
   const key = book?.book_key;
   const load = useCallback((page: number) => community.publicReviews(key, page), [key]);
   return <>
-    {book && <BookMasthead book={book} />}
+    {book && <BookReviewHeading book={book} signedIn={false} revision={0} />}
     <Label heading>{book ? 'Reader reviews' : 'Recent reader reviews'}</Label>
-    <Pages load={load} empty={book ? 'No reviews for this book yet.' : 'No reviews have been published yet.'} item={r => {
+    <Reviews load={load} revision={0} empty={book ? 'No reviews for this book yet.' : 'No reviews have been published yet.'} item={r => {
       const reviewedBook = { book_key: r.book_key, title: r.title, author: r.author };
       return <ReviewRow key={JSON.stringify([r.book_key, r.handle])} book={reviewedBook} handle={r.handle}
         rating={r.rating} body={r.body} showBook={!book} onPress={book ? undefined : () => open({ screen: 'book', book: reviewedBook })} />;
@@ -206,7 +243,7 @@ function ShelfBook({ book, remove }: { book: SharedBook; remove?: () => void }) 
 }
 function Readlist({ owner }: { owner: string }) {
   const books = useCallback((p: number) => community.readlist(owner, p), [owner]);
-  return <Pages grid load={books} empty="No books to show. Save a title from its Reviews & lists page." item={b => <ShelfBook key={b.book_key} book={b} />} />;
+  return <Pages grid load={books} empty="No books to show. Tap the rating count on a book to save it here." item={b => <ShelfBook key={b.book_key} book={b} />} />;
 }
 function ListDetail({ list }: { list: ReadingList }) {
   const { me, profile, run, open, back } = useActions();
@@ -217,7 +254,7 @@ function ListDetail({ list }: { list: ReadingList }) {
   const own = me === list.user_id;
   return <>
     <Button label={'By @' + list.reader_profiles.handle} onPress={() => open({ screen: 'profile', owner: list.user_id, handle: list.reader_profiles.handle })} />
-    <Label heading>Books</Label><Pages grid load={books} empty={own ? 'Add books from Reviews & lists in Library or Browse.' : 'This list is empty.'} item={b =>
+    <Label heading>Books</Label><Pages grid load={books} empty={own ? 'Tap the rating count on a book in Library or Browse to add it here.' : 'This list is empty.'} item={b =>
       <ShelfBook key={b.book_key} book={b} remove={own ? () => run(() => community.removeBook(list.id, b.book_key), 'Book removed.') : undefined} />} />
     <Label heading>Comments</Label>
     <Pages load={comments} empty="No comments yet." item={c => <View key={c.id}><Tile title={'@' + c.reader_profiles.handle} caption={c.body}
@@ -262,7 +299,7 @@ function BookPage({ book }: { book: SharedBook }) {
   const lists = useCallback((p: number) => community.lists(me, p), [me]);
   const reviews = useCallback((p: number) => community.reviews('book_key', book.book_key, p), [book.book_key]);
   return <>
-    <BookMasthead book={book} />
+    <BookReviewHeading book={book} signedIn revision={revision} />
     <View style={styles.row}>{saved.value === undefined ? <Wait {...saved} /> : <Button label={saved.value ? 'Remove from readlist' : 'Save to readlist'}
       onPress={() => run(() => saved.value ? community.unsave(me, book.book_key) : community.save(me, book), saved.value ? 'Removed from readlist.' : 'Saved to readlist.')} />}
       <Button label={editing ? 'Close editor' : mine.value ? 'Edit review' : 'Rate or review'} onPress={() => setEditing(!editing)} />
@@ -271,32 +308,46 @@ function BookPage({ book }: { book: SharedBook }) {
       <Pages load={lists} empty="Create your first list above." item={l => <Tile key={l.id} title={l.name} caption="Add book to this list"
         onPress={() => run(() => community.addBook(l.id, book), 'Book saved to list.', () => open({ screen: 'list', list: l }))} />} /></View>}
     {editing && (profile ? mine.value === undefined ? <Wait {...mine} /> : <ReviewEditor key={mine.value ? 'existing' : 'new'} book={book} initial={mine.value} /> : <CreateProfile />)}
-    <Label heading>Reader reviews</Label><Pages load={reviews} empty="No reviews yet." item={r => <ReviewCard key={r.user_id} review={r} byBook />} />
+    <Label heading>Reader reviews</Label><BookReviews revision={revision} load={reviews} empty="No reviews yet." item={r => <ReviewCard key={r.user_id} review={r} byBook />} />
   </>;
 }
 
-export function CommunityEntry({ userId, resolveBook, library, jacket, iconOnly, signIn }: { iconOnly?: boolean; library?: Book[]; jacket?: CommunityJacket; userId?: string; resolveBook?: () => Promise<SharedBook>; signIn(): Promise<void> }) {
-  const [route, setRoute] = useState<Route | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+type EntryProps = { library?: Book[]; userId?: string; signIn(): Promise<void> };
+
+export function CommunityEntry({ library, userId, signIn }: EntryProps) {
+  const [open, setOpen] = useState(false);
   const p = useAppTheme();
-  const enter = async () => {
-    if (!resolveBook) { setRoute({ screen: 'home' }); return; }
-    setLoading(true); setError('');
-    try {
-      const book = await resolveBook();
-      if (mounted.current) setRoute({ screen: 'book', book });
-    } catch { if (mounted.current) setError('Could not open this book’s reviews. Try again.'); }
-    finally { if (mounted.current) setLoading(false); }
-  };
-  return <><Pressable accessibilityRole="button" accessibilityLabel={resolveBook ? 'Reviews & lists' : 'Community'} disabled={loading} accessibilityState={{ busy: loading }} onPress={enter}
+  return <><Pressable accessibilityRole="button" accessibilityLabel="Community" onPress={() => setOpen(true)}
     style={[styles.row, { minWidth: 44, minHeight: 44, justifyContent: 'center' }]}>
-    <Icon name={resolveBook ? 'menu_book' : 'people'} size={iconOnly ? 23 : 18} color={iconOnly ? p.muted : p.primary} />
-    {!iconOnly && <Text style={[type.labelLg, { color: p.primary }]}>{resolveBook ? 'Reviews & lists' : 'Community'}</Text>}
-  </Pressable>{!!error && <Label>{error}</Label>}
-    {route && <CommunitySheet library={library} jacket={jacket} userId={userId} initial={route} signIn={signIn} close={() => setRoute(null)} />}</>;
+    <Icon name="people" size={23} color={p.muted} />
+  </Pressable>{open && <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={() => setOpen(false)} />}</>;
+}
+
+function useRatingCount(key: string | undefined, signedIn: boolean, revision: number) {
+  return useLoad(useCallback(() => key ? community.ratingCount(key, signedIn) : Promise.resolve(undefined), [key, signedIn]), revision);
+}
+
+function ratingLabel(count: number | undefined, error?: string) {
+  if (error) return 'Rating count unavailable';
+  if (count === undefined) return 'Loading ratings…';
+  return count === 1 ? '1 reader rated' : count.toLocaleString() + ' readers rated';
+}
+
+export function BookRatingEntry({ source, resolveBook, library, userId, signIn }: EntryProps & {
+  source: Book | CatalogBook; resolveBook(book: Book | CatalogBook): Promise<SharedBook>;
+}) {
+  const p = useAppTheme();
+  const [open, setOpen] = useState(false);
+  const [revision, refresh] = useState(0);
+  const book = useLoad(useCallback(() => resolveBook(source), [source, resolveBook]), 0);
+  const count = useRatingCount(book.value?.book_key, !!userId, revision);
+  const label = ratingLabel(count.value, book.error || count.error);
+  return <><Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={book.error ? 'Retry loading this book' : 'Open ratings, reviews and lists'}
+    disabled={!book.value && !book.error} onPress={() => book.value ? setOpen(true) : book.retry()}
+    style={[styles.row, { minHeight: 44, justifyContent: 'center' }]}>
+    <Text style={[type.labelLg, { color: p.primary }]}>★  {label}</Text><Icon name="chevron_right" size={16} color={p.muted} />
+  </Pressable>{book.value && open && <CommunitySheet library={library} jacket={source} userId={userId}
+    initial={{ screen: 'book', book: book.value }} signIn={signIn} close={() => { setOpen(false); refresh(n => n + 1); }} />}</>;
 }
 function CommunitySheet({ userId, initial, library, jacket, signIn, close }: { library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
   const palette = useAppTheme();

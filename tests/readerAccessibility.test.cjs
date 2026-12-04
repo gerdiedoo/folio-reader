@@ -3613,19 +3613,23 @@ test('guests reach published ratings and text reviews from Community and a book 
   for (const initial of [{ screen: 'home' }, { screen: 'book', book }]) {
     const calls = [];
     const modules = { './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {}, '../lib/community': { community: {
+      ratingCount: async () => 27,
       publicReviews: async (key, page) => { calls.push([key, page]); return []; },
     }, PAGE_SIZE: 20 } };
-    const entryHarness = harness({ moduleMocks: modules });
-    const { CommunityEntry } = entryHarness.load('../src/components/CommunitySheet.tsx');
-    const entryProps = { resolveBook: initial.book && (async () => book), signIn: () => assert.fail('Unexpected sign-in') };
-    await elements(entryHarness.render(CommunityEntry, entryProps)).find(n => n.type === 'Pressable').props.onPress();
-    const sheet = elements(entryHarness.render(CommunityEntry, entryProps)).find(n => n.type?.name === 'CommunitySheet');
+    const entryHarness = harness({ moduleMocks: modules, runEffects: true });
+    const { CommunityEntry, BookRatingEntry } = entryHarness.load('../src/components/CommunitySheet.tsx');
+    const Entry = initial.book ? BookRatingEntry : CommunityEntry;
+    const entryProps = { source: book, resolveBook: async () => book, signIn: () => assert.fail('Unexpected sign-in') };
+    const render = () => entryHarness.render(Entry, entryProps);
+    render(); await flushNative(); render(); await flushNative();
+    labelled(render(), initial.book ? '27 readers rated' : 'Community').onPress();
+    const sheet = elements(render()).find(n => n.type?.name === 'CommunitySheet');
     entryHarness.unmount();
     const guest = elements(entryHarness.render(sheet.type, sheet.props)).find(n => n.type?.name === 'GuestReviews');
     assert.ok(guest);
     entryHarness.unmount();
     const guestPage = entryHarness.render(guest.type, guest.props);
-    const pages = elements(guestPage).find(n => n.type?.name === 'Pages').props;
+    const pages = elements(guestPage).find(n => n.type?.name === (initial.book ? 'BookReviews' : 'Pages')).props;
     await pages.load(1);
     assert.deepEqual(calls, [[initial.book?.book_key, 1]]);
     for (const review of [{ rating: 4, body: '' }, { rating: null, body: 'Loved the ending.' }]) {
@@ -3638,4 +3642,71 @@ test('guests reach published ratings and text reviews from Community and a book 
       assert.ok(caption.includes(review.body || '4 / 5 stars'));
     }
   }
+});
+
+test('book reviews preview one row, expand in place, append another batch and collapse', async () => {
+  const h = harness({ runEffects: true, moduleMocks: { './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {},
+    '../lib/community': { PAGE_SIZE: 20, community: { ratingCount: async () => 23, publicReviews: async () => [] } } } });
+  const { BookRatingEntry } = h.load('../src/components/CommunitySheet.tsx');
+  const book = { book_key: 'example', title: 'Example', author: 'Reader' };
+  const props = { source: book, resolveBook: async () => book, signIn: async () => {} };
+  const renderEntry = () => h.render(BookRatingEntry, props);
+  renderEntry(); await flushNative(); renderEntry(); await flushNative();
+  labelled(renderEntry(), '23 readers rated').onPress();
+  const sheet = elements(renderEntry()).find(n => n.type?.name === 'CommunitySheet');
+  h.unmount();
+  const guest = elements(h.render(sheet.type, sheet.props)).find(n => n.type?.name === 'GuestReviews');
+  h.unmount();
+  const list = elements(h.render(guest.type, guest.props)).find(n => n.type?.name === 'BookReviews');
+  h.unmount();
+  const calls = [];
+  const listProps = { ...list.props, item: n => React.createElement('Text', { key: n }, String(n)),
+    load: async p => { calls.push(p); return Array.from({ length: p ? 3 : 21 }, (_, i) => p * 20 + i); } };
+  const parent = () => h.render(list.type, listProps);
+  const batches = root => elements(root).filter(n => n.type?.name === 'ReviewBatch');
+  const first = batches(parent())[0];
+  first.props.more();
+  const expanded = batches(parent())[0];
+  expanded.props.more();
+  const appended = parent();
+  const [previous, next] = batches(appended);
+  assert.equal(previous.props.page, 0); assert.equal(next.props.page, 1);
+  elements(appended).find(n => n.props?.label === 'Show fewer reviews').props.onPress();
+  assert.equal(batches(parent()).length, 1); assert.equal(batches(parent())[0].props.preview, true);
+  h.unmount();
+  async function checkBatch(batch, expectedRows, canExpand) {
+    h.render(batch.type, batch.props); await flushNative();
+    const root = h.render(batch.type, batch.props);
+    assert.equal(elements(root).filter(n => n.type === 'Text').length, expectedRows);
+    assert.equal(elements(root).some(n => n.props?.label === 'Show more reviews'), canExpand);
+    h.unmount();
+  }
+  await checkBatch(first, 1, true);
+  await checkBatch(expanded, 20, true);
+  await checkBatch(next, 3, false);
+  assert.deepEqual(calls, [0, 0, 1]);
+});
+
+test('rating total requests an exact count of non-null stars scoped to the book and the current reader role', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const requests = [];
+  let total = '143';
+  const supabase = createClient('https://folio.example', 'test-key', { auth: { persistSession: false, autoRefreshToken: false }, global: {
+    fetch: async (url, init) => {
+      requests.push({ url: new URL(url), method: init.method, prefer: new Headers(init.headers).get('prefer') });
+      return new Response(null, { status: 200, headers: total === null ? {} : { 'Content-Range': '*/' + total } });
+    },
+  } });
+  const { community } = harness({ moduleMocks: { './supabase': { supabase } } }).load('../src/lib/community.ts');
+  assert.equal(await community.ratingCount('openlibrary-OL123W', false), 143);
+  total = '0';
+  assert.equal(await community.ratingCount('openlibrary-OL123W', true), 0);
+  assert.deepEqual(requests.map(r => r.url.pathname), ['/rest/v1/reader_public_reviews', '/rest/v1/reader_reviews']);
+  for (const r of requests) {
+    assert.equal(r.method, 'HEAD'); assert.equal(r.prefer, 'count=exact');
+    assert.equal(r.url.searchParams.get('book_key'), 'eq.openlibrary-OL123W');
+    assert.equal(r.url.searchParams.get('rating'), 'not.is.null');
+  }
+  total = null;
+  await assert.rejects(community.ratingCount('other', false), /count unavailable/i);
 });

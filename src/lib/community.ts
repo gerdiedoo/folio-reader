@@ -54,6 +54,13 @@ export const community = {
     return result((key === undefined ? query : query.eq('book_key', key)).order('created_at', { ascending: false })
       .order('book_key').order('handle').range(...range(page)).returns<PublicReview[]>());
   },
+  ratingCount: async (key: string, signedIn: boolean): Promise<number> => {
+    // Each book has at most one review per reader. A text-only review has a null rating.
+    const { error, count } = await supabase.from(signedIn ? 'reader_reviews' : 'reader_public_reviews')
+      .select('rating', { count: 'exact', head: true }).eq('book_key', key).not('rating', 'is', null);
+    if (error || count === null) throw Error('Rating count unavailable.');
+    return count;
+  },
   myReview: (owner: string, key: string) => result(supabase.from('reader_reviews').select(reviewFields).eq('user_id', owner).eq('book_key', key).maybeSingle<Review>()),
   publish: (owner: string, book: SharedBook, rating: number | null, body: string) => result(supabase.from('reader_reviews')
     .upsert({ user_id: owner, ...book, rating, body }, { onConflict: 'user_id,book_key' })),
