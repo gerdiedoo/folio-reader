@@ -885,6 +885,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       />
 
       <Header
+        communityEntry={<CommunityEntry iconOnly library={books} userId={user?.id} signIn={handleGoogleSignIn} />}
         activeTab={activeTab}
         onTabChange={tab => { if (tab !== 'reading') { navigationGeneration.current++; setOpeningBookId(null); } setActiveTab(tab); }}
         onOpenSearch={() => activeTab === 'library' ? setLibrarySearchRequest(value => value + 1) : setIsSearchOpen(true)}
@@ -906,7 +907,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
-            renderCommunity={book => <CommunityEntry userId={user?.id} resolveBook={async () =>
+            renderCommunity={book => <CommunityEntry library={books} jacket={book} userId={user?.id} resolveBook={async () =>
               sharedBook(book, 'epubUrl' in book || book.communityKey ? undefined : await loadAdded())} signIn={handleGoogleSignIn} />}
             sourceSettings={epubSources}
             bookmarkCount={bookmarks.length}
@@ -1068,7 +1069,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       }} />}
       {isProfileOpen && (
         <ProfileModal
-          communityEntry={<CommunityEntry userId={user?.id} signIn={handleGoogleSignIn} />}
+          communityEntry={<CommunityEntry library={books} userId={user?.id} signIn={handleGoogleSignIn} />}
           goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
           hasLegacyData={hasLegacyData}
           authError={authError}

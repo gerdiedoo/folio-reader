@@ -2,14 +2,14 @@ import { supabase } from './supabase';
 import type { SharedBook } from './communityBooks';
 
 export interface Reader { user_id: string; handle: string; share_readlist: boolean }
-export interface ReadingList { id: string; user_id: string; name: string; reader_profiles: { handle: string } }
+export interface ReadingList { id: string; user_id: string; name: string; reader_list_books: SharedBook[]; reader_profiles: { handle: string } }
 export interface PublicReview extends SharedBook { handle: string; rating: number | null; body: string }
 export interface Review extends SharedBook { user_id: string; rating: number | null; body: string; reader_profiles: { handle: string } }
 export interface Comment { id: string; user_id: string; body: string; reader_profiles: { handle: string } }
 export const PAGE_SIZE = 20;
 const range = (page: number): [number, number] => [page * PAGE_SIZE, (page + 1) * PAGE_SIZE];
 const bookFields = 'book_key,title,author';
-const listFields = 'id,user_id,name,reader_profiles!inner(handle)';
+const listFields = 'id,user_id,name,reader_profiles!inner(handle),reader_list_books(book_key,title,author)';
 const reviewFields = 'book_key,title,author,user_id,rating,body,reader_profiles!inner(handle)';
 
 async function result<T>(query: PromiseLike<{ data: T; error: null } | { data: null; error: { code?: string; message: string } }>) {
@@ -29,7 +29,9 @@ export const community = {
   readers: (prefix: string, page: number) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist')
     .like('handle', prefix.replace(/_/g, '\\_') + '%').order('handle').range(...range(page)).returns<Reader[]>()),
   lists: (owner: string | null, page: number) => {
-    const q = supabase.from('reader_lists').select(listFields);
+    const q = supabase.from('reader_lists').select(listFields)
+      .order('created_at', { referencedTable: 'reader_list_books' }).order('book_key', { referencedTable: 'reader_list_books' })
+      .limit(3, { referencedTable: 'reader_list_books' });
     return result((owner ? q.eq('user_id', owner) : q).order('created_at', { ascending: false }).order('id').range(...range(page)).returns<ReadingList[]>());
   },
   createList: (id: string, owner: string, name: string) => result(supabase.from('reader_lists').upsert({ id, user_id: owner, name }, { ignoreDuplicates: true })),
@@ -44,6 +46,8 @@ export const community = {
   save: (owner: string, book: SharedBook) => result(supabase.from('reader_readlist').upsert({ user_id: owner, ...book }, { ignoreDuplicates: true })),
   unsave: (owner: string, key: string) => result(supabase.from('reader_readlist').delete().eq('user_id', owner).eq('book_key', key)),
   reviews: (field: 'user_id' | 'book_key', value: string, page: number) => result(supabase.from('reader_reviews').select(reviewFields).eq(field, value)
+    .order('created_at', { ascending: false }).order('user_id').order('book_key').range(...range(page)).returns<Review[]>()),
+  recentReviews: (page: number) => result(supabase.from('reader_reviews').select(reviewFields)
     .order('created_at', { ascending: false }).order('user_id').order('book_key').range(...range(page)).returns<Review[]>()),
   publicReviews: (key: string | undefined, page: number) => {
     const query = supabase.from('reader_public_reviews').select('book_key,title,author,handle,rating,body');

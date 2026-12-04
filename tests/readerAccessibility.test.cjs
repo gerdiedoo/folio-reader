@@ -3612,7 +3612,7 @@ test('guests reach published ratings and text reviews from Community and a book 
   const book = { book_key: 'openlibrary-OL123W', title: 'Example', author: 'Writer' };
   for (const initial of [{ screen: 'home' }, { screen: 'book', book }]) {
     const calls = [];
-    const modules = { 'expo-crypto': {}, '../lib/community': { community: {
+    const modules = { './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {}, '../lib/community': { community: {
       publicReviews: async (key, page) => { calls.push([key, page]); return []; },
     }, PAGE_SIZE: 20 } };
     const entryHarness = harness({ moduleMocks: modules });
@@ -3630,7 +3630,10 @@ test('guests reach published ratings and text reviews from Community and a book 
     assert.deepEqual(calls, [[initial.book?.book_key, 1]]);
     for (const review of [{ rating: 4, body: '' }, { rating: null, body: 'Loved the ending.' }]) {
       const row = pages.item({ ...book, ...review, handle: 'reader' });
-      const caption = initial.book ? row.props.children.props.children : row.props.caption;
+      const rendered = entryHarness.render(row.type, row.props);
+      const caption = rendered.props.accessibilityLabel;
+      assert.equal(rendered.type, initial.book ? 'View' : 'Pressable');
+      assert.equal(elements(rendered).some(node => node.type?.name === 'Jacket'), !initial.book);
       assert.ok(caption.includes('@reader'));
       assert.ok(caption.includes(review.body || '4 / 5 stars'));
     }

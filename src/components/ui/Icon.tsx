@@ -27,6 +27,7 @@ const MI: Record<string, MIName> = {
   style: 'style',
   touch_app: 'touch-app',
   account_circle: 'account-circle',
+  people: 'people-outline',
   help: 'help',
   info: 'info',
   local_fire_department: 'local-fire-department',

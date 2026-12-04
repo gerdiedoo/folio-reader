@@ -11,6 +11,7 @@ import { Icon } from './ui/Icon';
 export const HEADER_HEIGHT = 64;
 
 interface HeaderProps {
+  communityEntry?: React.ReactNode;
   activeTab: TabType;
   onTabChange: (tab: TabType) => void;
   onOpenSearch: () => void;
@@ -29,7 +30,7 @@ const TITLES: Record<TabType, string> = {
 };
 
 export const Header: React.FC<HeaderProps> = ({
-  activeTab,
+  activeTab, communityEntry,
   onTabChange,
   onOpenSearch,
   onOpenProfile,
@@ -122,6 +123,7 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
 
         <View style={styles.right}>
+          {!detailsTitle && activeTab === 'library' && communityEntry}
           {!detailsTitle && activeTab !== 'reading' && (
             <Pressable onPress={onOpenSearch} accessibilityRole="button" accessibilityLabel={activeTab === 'library' ? 'Search Library' : 'Search Archive'} style={styles.iconBtn}>
               <Icon name="search" size={22} color={palette.muted} />
