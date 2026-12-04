@@ -3566,3 +3566,25 @@ test('book details initially prefer the Browse language over an older saved EPUB
  const f=epubSourcesHarness(async(_book,source)=>({source,state:source==='standard'?'available':'not-found',editions:source==='standard'?editions:[]}),{preferredLanguage:'en',storage:{loadJSONStrict:async()=> 'es'}});
  f.render();await flushNative();let root=f.render();labelled(root,'Download A Book from standard, edition 1').onPress();assert.equal(f.gets[0].id,'standard-en');f.h.unmount();
 });
+
+
+test('a slow Most popular query keeps its sort visible and can explicitly switch to the smaller trending feed',async()=>{
+ const {CatalogError}=require('./loadTypeScript.cjs').loadTypeScript('./src/lib/catalogRequest.ts');
+ const f=catalogHarness({search:async opts=>{if(opts.sort==='most-popular')throw new CatalogError('timeout');return {books:[],hasMore:false,total:0};}});
+ f.render();await flushNative();let root=chooseBookFilter(f,'Sort books by Most popular');await flushNative();root=f.render();
+ assert.match(renderedText(freeBookList(root).ListHeaderComponent),/Most popular/);const before=f.calls.searches.length;
+ labelled(freeBookList(root).ListEmptyComponent,'Browse trending instead').onPress();f.render();await flushNative();root=f.render();
+ assert.equal(f.calls.searches.length,before+1);assert.equal(f.calls.searches.at(-1).opts.sort,'popular');assert.equal(f.calls.searches.at(-1).opts.topic,'');assert.equal(f.calls.searches.at(-1).opts.language,'en');f.h.unmount();
+});
+test('daily recovery is labelled and later pages stay in the same feed',async()=>{
+ const f=catalogHarness({search:async()=>({books:[{id:'openlibrary-OL1W',source:'openlibrary',catalogKind:'work',title:'Book',author:'Author'}],hasMore:true,total:null,collection:'trending',trendingPeriod:'daily'})});
+ f.render();await flushNative();let root=f.render();assert.match(renderedText(freeBookList(root).ListHeaderComponent),/Daily trending/);
+ await freeBookList(root).onEndReached();assert.equal(f.calls.searches.at(-1).opts.trendingPeriod,'daily');assert.equal(f.calls.searches.at(-1).opts.page,2);f.h.unmount();
+});
+test('saved daily pages cannot paginate into the recent feed while a first-page refresh is pending',async()=>{
+ let resolve;const f=catalogHarness({search:()=>new Promise(r=>{resolve=r;})});let root=f.render();
+ f.calls.searches[0].opts.onCached({books:[f.item],hasMore:true,total:null,collection:'trending',trendingPeriod:'daily'});root=f.render();
+ await freeBookList(root).onEndReached();assert.equal(f.calls.searches.length,1);
+ resolve({books:[f.item],hasMore:true,total:null,collection:'trending',trendingPeriod:'now'});await flushNative();root=f.render();
+ freeBookList(root).onEndReached();assert.equal(f.calls.searches.at(-1).opts.trendingPeriod,'now');assert.equal(f.calls.searches.at(-1).opts.page,2);f.h.unmount();
+});

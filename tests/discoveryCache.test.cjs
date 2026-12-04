@@ -59,3 +59,12 @@ test('English, other languages and unrestricted trending caches cannot replace e
  assert.equal((await f.cache.read(url,'eng')).page.books[0].title,'English book');assert.equal((await f.cache.read(url,'fre')).page.books[0].title,'French book');assert.equal((await f.cache.read(url)).page.books[0].title,'Any book');
  const popular=discoverySearchUrl('','',1,'most-popular','en');await f.cache.write(popular,en,'en');assert.ok(await f.cache.read(popular,'en'));assert.equal(await f.cache.read(discoverySearchUrl('','',1,'most-popular','fr'),'fr'),undefined);
 });
+
+
+test('plain startup URLs reuse older custom-field feed pages and retain their daily pagination marker',async()=>{
+ const f=fixture();const legacy='https://openlibrary.org/trending/now.json?limit=18&page=1&fields=key%2Ctitle%2Clanguage';
+ const p={...page(),collection:'trending',trendingPeriod:'daily',total:null};await f.cache.write(legacy,p,'en');
+ const raw=JSON.parse([...f.shared.values()][0]);raw.pages[0].url=legacy;f.shared.set([...f.shared.keys()][0],JSON.stringify(raw));
+ const saved=await f.cache.read('https://openlibrary.org/trending/now.json?limit=18','en');assert.equal(saved.page.trendingPeriod,'daily');assert.equal(saved.page.books[0].id,'openlibrary-OL1W');
+ assert.equal(await f.cache.read('https://openlibrary.org/trending/now.json?limit=18&page=2','en'),undefined);assert.equal(await f.cache.read('https://openlibrary.org/trending/now.json?limit=18','fr'),undefined);
+});

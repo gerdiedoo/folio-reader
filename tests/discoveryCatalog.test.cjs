@@ -163,7 +163,7 @@ test('opening All books uses the recent trending endpoint instead of a match-all
 test('trending pagination uses real page parameters and distinguishes a full page from the end',async()=>{
  const calls=[];const f=fixture({metadata:async url=>{calls.push(new URL(url));return {query:'/trending/now',works:calls.length===1?Array.from({length:18},(_,i)=>doc(i+1)):[doc(19)]};}});
  const first=await f.search({page:1});const next=await f.search({page:2});assert.equal(first.hasMore,true);assert.equal(next.hasMore,false);
- assert.equal(calls[0].searchParams.get('page'),'1');assert.equal(calls[1].searchParams.get('page'),'2');assert.equal(next.books[0].id,'openlibrary-OL19W');
+ assert.equal(calls[0].searchParams.get('page'),null);assert.equal(calls[1].searchParams.get('page'),'2');assert.equal(next.books[0].id,'openlibrary-OL19W');
  const empty=parseDiscoveryLanding({query:'/trending/now',works:[]});assert.equal(empty.hasMore,false);assert.deepEqual(empty.books,[]);
 });
 test('trending accepts compatible author/cover fields and rejects invalid responses without inventing works',()=>{
@@ -209,4 +209,43 @@ test('English trending retains the lightweight feed, excludes other/unknown lang
 test('source browsing forwards language while mapping popularity to the provider-supported order',async()=>{
  const f=fixture();await f.search({source:'gutenberg',query:'Book',language:'fr',sort:'most-popular',page:2});
  const request=f.events.find(event=>event[0]==='search')[1];assert.equal(request.language,'fr');assert.equal(request.sort,'popular');assert.equal(request.page,2);
+});
+
+
+test('startup uses the plain phone-tested feed URL and switches once to daily after a timeout',async()=>{
+ const requests=[];const f=fixture({metadata:async(url,signal,options)=>{requests.push({url,options});if(url.includes('/now.'))throw new CatalogError('timeout');return {works:[doc(2,{language:['eng']}),doc(3,{language:['fre']})]};}});
+ const first=await f.search({language:'en'});assert.equal(requests[0].url,'https://openlibrary.org/trending/now.json?limit=18');
+ assert.equal(requests[1].url,'https://openlibrary.org/trending/daily.json?limit=18');assert.ok(requests.every(r=>r.options.timeoutMs===10000&&r.options.attempts===1));
+ assert.equal(first.trendingPeriod,'daily');assert.equal(first.noticeKind,'recovery');assert.match(first.notice,/daily trending/);assert.deepEqual(first.books.map(b=>b.id),['openlibrary-OL2W']);
+ await f.search({page:2,language:'en',trendingPeriod:first.trendingPeriod});assert.match(requests[2].url,/trending\/daily.json/);assert.equal(new URL(requests[2].url).searchParams.get('page'),'2');
+});
+test('a malformed or unavailable recent feed can recover, but a rate limit or explicit search never launches extra feeds',async()=>{
+ for(const failure of [new CatalogError('network'),new CatalogError('service',503),{works:[{}]}]){
+  let calls=0;const f=fixture({metadata:async()=>{if(++calls===1){if(failure instanceof Error)throw failure;return failure;}return {works:[doc()]};}});
+  assert.equal((await f.search({})).trendingPeriod,'daily');assert.equal(calls,2);
+ }
+ for(const opts of [{},{query:'Frankenstein'},{sort:'most-popular'},{trendingPeriod:'daily',page:2}]){
+  let calls=0;const f=fixture({metadata:async()=>{calls++;throw new CatalogError(opts.query||opts.sort||opts.trendingPeriod?'timeout':'rate');}});
+  await assert.rejects(f.search(opts),{kind:opts.query||opts.sort||opts.trendingPeriod?'timeout':'rate'});assert.equal(calls,1);
+ }
+});
+test('failed feed recovery is bounded and cannot overwrite cache; cancelling cannot start or store a fallback',async()=>{
+ let calls=0,writes=0;const f=fixture({metadata:async()=>{calls++;throw new CatalogError('timeout');}});
+ await assert.rejects(f.search({cache:{read:async()=>undefined,write:async()=>{writes++;}}}),{kind:'timeout'});assert.equal(calls,2);assert.equal(writes,0);
+ let reject;calls=0;const ctrl=new AbortController();const c=fixture({metadata:async()=>{calls++;return new Promise((_r,j)=>{reject=j;});}});
+ const pending=c.search({},ctrl.signal);await flush();ctrl.abort();reject(new CatalogError('timeout'));await assert.rejects(pending,{name:'AbortError'});assert.equal(calls,1);
+});
+test('cached results avoid a second slow feed and retain the period needed for their next page',async()=>{
+ let calls=0;const saved={page:{books:[work()],hasMore:true,total:null,collection:'trending',trendingPeriod:'daily'},savedAt:1};
+ const f=fixture({metadata:async()=>{calls++;throw new CatalogError('timeout');}});const result=await f.search({cache:{read:async()=>saved}});
+ assert.equal(calls,1);assert.equal(result.trendingPeriod,'daily');assert.equal(result.hasMore,true);assert.match(result.notice,/Showing saved/);
+});
+test('feed deadlines can be shortened without changing search deadlines or retrying a failed startup transport',async()=>{
+ const calls=[];const request=createOpenLibraryRequest(async(...args)=>{calls.push(args);throw new CatalogError('network');});
+ await assert.rejects(request('startup',undefined,{timeoutMs:10000,attempts:1}),{kind:'network'});assert.equal(calls.length,1);assert.equal(calls[0][4],10000);
+});
+test('search and subject are combined in the real API query with the requested language and ranking',()=>{
+ const url=new URL(discoverySearchUrl('Harry Potter','science fiction',1,'most-popular','en'));
+ assert.equal(url.searchParams.get('q'),'(harry potter) AND subject:"science fiction"');assert.equal(url.searchParams.get('language'),'eng');assert.equal(url.searchParams.get('sort'),'readinglog');
+ assert.equal(new URL(discoverySearchUrl('','Poetry',1)).searchParams.get('q'),'subject:"poetry"');
 });
