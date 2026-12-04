@@ -894,11 +894,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         onOpenProfile={() => setIsProfileOpen(true)}
         visible={isNavVisible && !isImmersiveMode}
         userAvatar={user?.avatarUrl}
-        detailsTitle={
-          activeTab === 'library' && bookDetailsId
-            ? books.find((book) => book.id === bookDetailsId)?.title ?? 'Book details'
-            : undefined
-        }
+        showBookDetails={activeTab === 'library' && bookDetailsId !== null}
         onBackFromDetails={() => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(null); }}
       />
 

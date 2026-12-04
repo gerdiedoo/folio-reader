@@ -18,7 +18,7 @@ interface HeaderProps {
   onOpenProfile: () => void;
   visible?: boolean;
   userAvatar?: string;
-  detailsTitle?: string;
+  showBookDetails?: boolean;
   onBackFromDetails?: () => void;
 }
 
@@ -36,7 +36,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenProfile,
   visible = true,
   userAvatar,
-  detailsTitle,
+  showBookDetails,
   onBackFromDetails,
 }) => {
   const insets = useSafeAreaInsets();
@@ -75,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({
     >
       <View style={styles.row}>
         <View style={styles.left}>
-          {detailsTitle ? (
+          {showBookDetails ? (
             <>
               <Pressable
                 onPress={onBackFromDetails}
@@ -85,12 +85,9 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Icon name="arrow_back" size={24} color={palette.onSurface} />
               </Pressable>
-              <View style={{ flexShrink: 1 }}>
-                <Text style={[styles.brandLabel, { color: palette.muted }]}>BOOK DETAILS</Text>
-                <Text style={[styles.title, { color: palette.onSurface }]} numberOfLines={1}>
-                  {detailsTitle}
-                </Text>
-              </View>
+              <Text accessibilityRole="header" style={[styles.title, { color: palette.onSurface }]}>
+                Book details
+              </Text>
             </>
           ) : activeTab === 'reading' ? (
             <Pressable
@@ -103,7 +100,7 @@ export const Header: React.FC<HeaderProps> = ({
             </Pressable>
           ) : null}
 
-          {!detailsTitle ? (
+          {!showBookDetails ? (
             <Pressable onPress={() => onTabChange('library')} accessibilityRole="button" accessibilityLabel="Folio Library" style={styles.brand}>
               {/* Original bundled SVG paths, cropped to the mark without its old tile.
                   Color the pages separately so theme changes preserve the bookmark. */}
@@ -123,14 +120,14 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
 
         <View style={styles.right}>
-          {!detailsTitle && activeTab === 'library' && communityEntry}
-          {!detailsTitle && activeTab !== 'reading' && (
+          {!showBookDetails && activeTab === 'library' && communityEntry}
+          {!showBookDetails && activeTab !== 'reading' && (
             <Pressable onPress={onOpenSearch} accessibilityRole="button" accessibilityLabel={activeTab === 'library' ? 'Search Library' : 'Search Archive'} style={styles.iconBtn}>
               <Icon name="search" size={22} color={palette.muted} />
             </Pressable>
           )}
 
-          {!detailsTitle ? (
+          {!showBookDetails ? (
             <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel="Reader Profile" style={styles.iconBtn}>
               {userAvatar ? (
                 <Image source={{ uri: userAvatar }} style={[styles.avatar, { borderColor: palette.border }]} />
