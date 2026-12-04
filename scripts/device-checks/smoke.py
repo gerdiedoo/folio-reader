@@ -14,7 +14,7 @@ import struct
 import time
 import xml.etree.ElementTree as ET
 from adb_session import ensure_emulator_root
-from tap_geometry import exposed_book_point
+from tap_geometry import exposed_book_point, scroll_action
 from input_readiness import keyboard_ready
 PACKAGE=os.environ.get('FOLIO_ANDROID_PACKAGE','com.folio.reader.dev')
 if PACKAGE not in ['com.folio.reader','com.folio.reader.dev']:
@@ -250,15 +250,22 @@ def replace_editor_text(label, text):
 
 def tap_scrolled(label):
     width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
+    bounds=[];viewport=[]
     for _ in range(7):
-        try:
-            node=find(label,timeout=2)
-            bounds=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
-            if len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]-bounds[1]>=24 and bounds[1]>height*.10 and bounds[3]<height*.85:
-                tap_node(node);return
-        except AssertionError:pass
-        adb('shell','input','swipe',str(width//2),str(int(height*.70)),str(width//2),str(int(height*.35)),'450');time.sleep(.4)
-    raise AssertionError('Scroll did not expose action: '+label)
+        snapshot=nodes()
+        box=lambda node:list(map(int,re.findall(r'\d+',node.get('bounds',''))))
+        target=next((node for node in snapshot if label in [node.get('content-desc'),node.get('text')] and node.get('enabled')!='false'),None)
+        bounds=box(target) if target is not None else []
+        tabs=[box(node) for node in snapshot if node.get('content-desc') in ['Library','Reading','Notebook','Settings']]
+        tab_top=min((b[1] for b in tabs if len(b)==4 and b[1]>height*.5),default=None)
+        scrolls=[box(node) for node in snapshot if node.get('scrollable')=='true']
+        scrolls=[b for b in scrolls if len(b)==4 and b[2]>b[0] and b[3]-b[1]>height*.15]
+        viewport=max(scrolls,key=lambda b:(b[2]-b[0])*(b[3]-b[1]),default=[0,int(height*.10),width,int(height*.96)])
+        point,gesture=scroll_action(bounds,viewport,width,height,tab_top)
+        if point:
+            adb('shell','input','tap',*map(str,point));time.sleep(.4);return
+        adb('shell','input','swipe',*map(str,gesture),'450');time.sleep(.4)
+    raise AssertionError(f'Scroll did not expose action: {label}; bounds={bounds}, viewport={viewport}')
 
 def check_book_editor():
     original=library_record()
