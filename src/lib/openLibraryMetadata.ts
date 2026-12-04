@@ -14,10 +14,16 @@ export function openLibraryCover(id: unknown): string {
 const fields = 'key,title,author_name,cover_i,first_publish_year,edition_count,ia,language';
 export const isDiscoveryLanding = (query: string, topic: string, sort: DiscoverySort = 'popular') => !literal(query) && !topic.trim() && sort !== 'descending' && sort !== 'most-popular';
 export function discoveryLandingUrl(page: number, period: 'now' | 'daily' = 'now'): string {
-  return `https://openlibrary.org/trending/${period}.json?${new URLSearchParams({ limit: String(DISCOVERY_PAGE_SIZE), page: String(page), fields })}`;
+  // Use the same plain URL that works in the phone browser. Default work
+  // fields already include languages; custom fields create a different request.
+  const params = new URLSearchParams({ limit: String(DISCOVERY_PAGE_SIZE) });
+  if (page > 1) params.set('page', String(page));
+  return `https://openlibrary.org/trending/${period}.json?${params}`;
 }
 export function discoverySearchUrl(query: string, topic: string, page: number, sort: DiscoverySort = 'popular', language = 'any'): string {
-  const params = new URLSearchParams({ q: literal(query) || (topic ? `subject:"${literal(topic)}"` : '*:*'), fields, limit: String(DISCOVERY_PAGE_SIZE), page: String(page) });
+  const text = literal(query), subject = literal(topic);
+  const q = text && subject ? `(${text}) AND subject:"${subject}"` : text || (subject ? `subject:"${subject}"` : '*:*');
+  const params = new URLSearchParams({ q, fields, limit: String(DISCOVERY_PAGE_SIZE), page: String(page) });
   if (languageIso(language)) params.set('language', languageIso(language));
   if (sort === 'most-popular') params.set('sort', 'readinglog');
   else if (sort === 'descending') params.set('sort', 'new');

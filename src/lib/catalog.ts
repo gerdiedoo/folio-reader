@@ -90,6 +90,7 @@ export interface LibraryRestoreResult {
 
 export interface CatalogPage {
   collection?: 'trending';
+  trendingPeriod?: 'now' | 'daily';
   books: CatalogBook[];
   hasMore: boolean;
   total: number | null;

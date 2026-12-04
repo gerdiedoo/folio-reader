@@ -59,3 +59,27 @@ longer occupy a separate row above the books. The shared modal shell fades its
 backdrop in place and moves only the sheet card a short distance; it no longer
 slides the dark overlay up the screen. Reduced motion disables both entrance
 effects. Native animation appearance still needs checking on a phone.
+
+
+### Browse recovery (1.1.7)
+
+Startup now uses the plain `/trending/now.json?limit=18` URL. A missing, malformed,
+slow or temporarily unavailable recent feed can fall back once to the daily
+feed; each feed attempt has a 10-second deadline and no transport retries. Rate
+limits do not trigger fallback requests. A saved page appears immediately and is
+kept on refresh failure, without waiting for a second feed attempt. Previous
+custom-field cache URLs are normalized so installed readers keep those saved
+pages after upgrading.
+
+Daily results are labelled, their next pages use the daily feed, and cached
+results cannot paginate while a first-page refresh could still switch datasets.
+The active sort remains visible on loading/error screens. A failed unfiltered
+Most popular/Newest request offers Browse trending instead, without silently
+substituting another ranking. Search and selected subjects now combine in the
+actual API query as well as the UI. Source downloads and private reading data
+are unaffected.
+
+Verification exercises simulated service timeouts, malformed bodies, rate
+limits, cancellation, cache migration and feed pagination. Live Open Library
+access is blocked by this Cloud environment's network policy; a successful
+bundle or emulator control check does not establish live catalog availability.

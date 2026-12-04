@@ -24,6 +24,16 @@ function validUrl(value: unknown): value is string {
       [...url.searchParams.keys()].every(key => ['q', 'fields', 'limit', 'page', 'sort', 'spellcheck_count', 'language'].includes(key));
   } catch { return false; }
 }
+// Keep saved pages usable when moving from custom feed fields to the plain URL.
+function cacheUrl(value: string): string {
+  const url = new URL(value);
+  if (url.pathname.startsWith('/trending/')) {
+    url.searchParams.delete('fields');
+    if (url.searchParams.get('page') === '1') url.searchParams.delete('page');
+  }
+  url.searchParams.sort();
+  return url.href;
+}
 /** Store public work metadata only, never source downloads or reader credentials. */
 function publicPage(value: unknown): CatalogPage | undefined {
   if (!object(value) || !Array.isArray(value.books) || value.books.length > 24 || typeof value.hasMore !== 'boolean' ||
@@ -42,7 +52,7 @@ function publicPage(value: unknown): CatalogPage | undefined {
       detailUrl: `https://openlibrary.org/works/${book.openLibraryWorkId}.json` });
   }
   if (new Set(books.map(book => book.id)).size !== books.length) return;
-  return { books, hasMore: value.hasMore, total: value.total as number | null, ...(value.collection === 'trending' ? { collection: 'trending' as const } : {}) };
+  return { books, hasMore: value.hasMore, total: value.total as number | null, ...(value.collection === 'trending' ? { collection: 'trending' as const, ...(value.trendingPeriod === 'daily' || value.trendingPeriod === 'now' ? { trendingPeriod: value.trendingPeriod } : {}) } : {}) };
 }
 export function createDiscoveryPageCache(storage: Partial<CacheStorage>, clock = Date.now): DiscoveryPageCache | undefined {
   if (!storage.storageKey || !storage.loadJSON || !storage.saveJSONStrict) return;
@@ -55,7 +65,7 @@ export function createDiscoveryPageCache(storage: Partial<CacheStorage>, clock =
       if (!object(entry) || !validUrl(entry.url) || typeof entry.savedAt !== 'number' || !Number.isFinite(entry.savedAt) ||
         entry.savedAt > clock() + 60000 || clock() - entry.savedAt > MAX_AGE) return [];
       const page = publicPage(entry.page);
-      return page ? [{ url: entry.url, language: typeof entry.language === 'string' ? browseLanguage(entry.language) : 'any', savedAt: entry.savedAt, page }] : [];
+      return page ? [{ url: cacheUrl(entry.url), language: typeof entry.language === 'string' ? browseLanguage(entry.language) : 'any', savedAt: entry.savedAt, page }] : [];
     });
   };
   return {
@@ -63,7 +73,7 @@ export function createDiscoveryPageCache(storage: Partial<CacheStorage>, clock =
       language = browseLanguage(language);
       if (!validUrl(url)) return undefined;
       try {
-        const saved = (await readEntries()).find(entry => entry.url === url && entry.language === language);
+        const saved = (await readEntries()).find(entry => entry.url === cacheUrl(url) && entry.language === language);
         return saved ? { page: saved.page, savedAt: saved.savedAt } : undefined;
       } catch { return undefined; }
     }),
@@ -73,7 +83,7 @@ export function createDiscoveryPageCache(storage: Partial<CacheStorage>, clock =
       const clean = publicPage(page);
       if (!clean) return;
       const entries = await readEntries();
-      await io.saveJSONStrict(KEY, { version: 1, pages: [{ url, language, savedAt: clock(), page: clean }, ...entries.filter(entry => entry.url !== url || entry.language !== language)].slice(0, 12) });
+      await io.saveJSONStrict(KEY, { version: 1, pages: [{ url: cacheUrl(url), language, savedAt: clock(), page: clean }, ...entries.filter(entry => entry.url !== cacheUrl(url) || entry.language !== language)].slice(0, 12) });
     }),
   };
 }

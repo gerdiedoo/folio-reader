@@ -1,10 +1,12 @@
 import { CatalogError, catalogCancelled, catalogRequest } from './catalogRequest';
 
+export interface OpenLibraryRequestOptions { timeoutMs?: number; attempts?: 1 | 2 }
+
 /** Anonymous Open Library access is serialized and spaced; public metadata only. */
 export function createOpenLibraryRequest(request = catalogRequest, clock = Date.now, schedule = setTimeout) {
   const cache = new Map<string, { value: unknown; at: number }>();
   let tail = Promise.resolve(), nextAt = 0;
-  return async (url: string, signal?: AbortSignal): Promise<unknown> => {
+  return async (url: string, signal?: AbortSignal, options: OpenLibraryRequestOptions = {}): Promise<unknown> => {
     if (signal?.aborted) throw catalogCancelled();
     const cached = cache.get(url);
     if (cached && clock() - cached.at < 120000) return cached.value;
@@ -15,7 +17,7 @@ export function createOpenLibraryRequest(request = catalogRequest, clock = Date.
     });
     const work = tail.then(async () => {
       if (signal?.aborted) throw catalogCancelled();
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < (options.attempts ?? 2); attempt++) {
         const delay = Math.max(0, nextAt - clock());
         if (delay) await new Promise<void>(resolve => schedule(resolve, delay));
         if (signal?.aborted) throw catalogCancelled();
@@ -23,7 +25,7 @@ export function createOpenLibraryRequest(request = catalogRequest, clock = Date.
         try {
           // Search can exceed the generic ten-second provider deadline. Each
           // attempt has its own slot; no immediate transport-level retry.
-          const value = await request(url, 'json', signal, 1, 25000);
+          const value = await request(url, 'json', signal, 1, options.timeoutMs ?? 25000);
           if (signal?.aborted) throw catalogCancelled();
           cache.set(url, { value, at: clock() });
           if (cache.size > 100) cache.delete(cache.keys().next().value!);
@@ -33,7 +35,7 @@ export function createOpenLibraryRequest(request = catalogRequest, clock = Date.
           const transient = error instanceof CatalogError && (error.kind === 'network' || error.kind === 'service' && (error.status ?? 0) >= 500);
           // Timeouts and rate limits need explicit retry, rather than another
           // long wait or an extra request while the service is limiting access.
-          if (attempt || !transient) throw error;
+          if (attempt + 1 >= (options.attempts ?? 2) || !transient) throw error;
         }
       }
       throw new CatalogError('network');

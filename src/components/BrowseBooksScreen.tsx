@@ -237,6 +237,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState<number | null>(0);
   const [collection, setCollection] = useState<'trending' | undefined>();
+  const [trendingPeriod, setTrendingPeriod] = useState<'now' | 'daily' | undefined>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
@@ -327,7 +328,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setError(null);
     setNotice(null);
     setTotal(0);
-    setCollection(undefined);
+    setCollection(undefined); setTrendingPeriod(undefined);
     setItems([]);
     setPage(1);
     setHasMore(false);
@@ -342,7 +343,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     searchCatalog({ query, topic: effectiveTopic, page: 1, sort: catalogSort, language, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache,
       onCached: cached => {
         if (!alive.current || ctrl.signal.aborted || gen !== generation.current) return;
-        setItems(cached.books); setHasMore(cached.hasMore); setTotal(cached.total); setCollection(cached.collection); setNotice(cached.notice ?? null); setNoticeKind(cached.noticeKind); setLoading(false);
+        setItems(cached.books); setHasMore(false); setTotal(cached.total); setCollection(cached.collection); setTrendingPeriod(cached.trendingPeriod); setNotice(cached.notice ?? null); setNoticeKind(cached.noticeKind); setLoading(false);
       },
     }, ctrl.signal)
       .then((res) => {
@@ -350,7 +351,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         setItems(res.books);
         setHasMore(res.hasMore);
         setTotal(res.total);
-        setCollection(res.collection);
+        setCollection(res.collection); setTrendingPeriod(res.trendingPeriod);
         setNotice(res.notice ?? null); setNoticeKind(res.noticeKind);
         setLoading(false);
       })
@@ -388,7 +389,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const res = await searchCatalog({ query, topic: effectiveTopic, page: page + 1, sort: catalogSort, language, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache }, ctrl.signal);
+      const res = await searchCatalog({ query, topic: effectiveTopic, page: page + 1, sort: catalogSort, language, trendingPeriod, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache }, ctrl.signal);
       if (!alive.current || ctrl.signal.aborted || gen !== generation.current) return;
       setItems((prev) => {
         return mergeDiscoveryBooks(prev, res.books);
@@ -407,7 +408,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         setLoadingMore(false);
       }
     }
-  }, [loading, loadingMore, hasMore, error, query, effectiveTopic, catalogSort, source, sourceGoogleKey, page, showToast, discoveryCache, language]);
+  }, [loading, loadingMore, hasMore, error, query, effectiveTopic, catalogSort, source, sourceGoogleKey, page, showToast, discoveryCache, language, trendingPeriod]);
 
   // ---- download + import ----
   const downloadAndImport = async (item: CatalogBook) => {
@@ -539,6 +540,10 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       <Icon name="cloud_off" size={40} color={palette.secondaryFixedDim} />
       <Text style={styles.stateTitle}>{source === 'all' ? 'Can’t load Open Library' : 'Can’t reach the catalog'}</Text>
       <Text style={styles.stateBody}>{error}</Text>
+      {source === 'all' && !checkedOnly && !query && (sortBy !== 'popularity' || topicId !== 'popular') &&
+        <Pressable onPress={() => { setTopicId('popular'); setSortBy('popularity'); setReloadNonce(value => value + 1); }} accessibilityRole="button" accessibilityLabel="Browse trending instead" style={[styles.btn, styles.btnOutline]}>
+          <Text style={[styles.btnText, { color: palette.primary }]}>Browse trending instead</Text>
+        </Pressable>}
       <Pressable accessibilityRole="button" accessibilityLabel="Retry catalog" onPress={() => setReloadNonce((n) => n + 1)} style={[styles.btn, styles.btnFilled, { marginTop: 6 }]}>
         <Icon name="refresh" size={16} color="#fff" />
         <Text style={[styles.btnText, { color: '#fff' }]}>Try again</Text>
@@ -581,9 +586,9 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     </View>}
     <View style={styles.countRow}>
       <View style={{ flex: 1, gap: 2 }}>
-        {!loading && !error && items.length > 0 && <Text style={styles.count}>
-          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' && sortBy === 'popularity' ? 'Trending' : currentSortLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
-        </Text>}
+        <Text style={styles.count}>
+          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' && sortBy === 'popularity' ? trendingPeriod === 'daily' ? 'Daily trending' : 'Trending' : currentSortLabel}{!loading && !error && items.length > 0 ? ` · ${total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}` : ''}
+        </Text>
         <Text style={styles.filterSummary}>{filterSummary}</Text>
       </View>
       <View style={styles.layoutSummary}>
