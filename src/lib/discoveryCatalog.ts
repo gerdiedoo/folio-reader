@@ -1,9 +1,9 @@
-import { browseLanguage, languageMatches } from './browseFilters';
+import { browseLanguage } from './browseFilters';
 import type { DiscoverySort } from './openLibraryMetadata';
 import type { CatalogBook, CatalogPage, CatalogSource, CatalogSort } from './catalog';
 import type { CatalogAccess } from './extraCatalog';
 import { catalogCancelled, CatalogError } from './catalogRequest';
-import { discoveryLandingUrl, discoveryMatchUrl, discoverySearchUrl, discoveryWorkDetails, isDiscoveryLanding, matchingDiscoveryWork, mergeDiscoveryBooks, parseDiscoveryLanding, parseDiscoveryPage } from './openLibraryMetadata';
+import { discoveryLandingUrl, discoveryMatchUrl, discoverySearchUrl, discoveryWorkDetails, isDiscoveryLanding, matchingDiscoveryWork, mergeDiscoveryBooks, parseDiscoveryPage } from './openLibraryMetadata';
 import { requestOpenLibrary, type OpenLibraryRequestOptions } from './openLibraryRequest';
 import type { DiscoveryPageCache } from './discoveryPageCache';
 
@@ -40,41 +40,30 @@ export function createDiscoveryCatalog(deps: Dependencies, clock = Date.now) {
     }
   };
   return {
-    async search(opts: { source?: DiscoveryFilter; query?: string; topic?: string; page?: number; sort?: DiscoverySort; language?: string; trendingPeriod?: 'now' | 'daily'; googleBooksKey?: string | null; cache?: DiscoveryPageCache; onCached?: (page: CatalogPage) => void }, signal?: AbortSignal): Promise<CatalogPage> {
+    async search(opts: { source?: DiscoveryFilter; query?: string; topic?: string; page?: number; sort?: DiscoverySort; language?: string; googleBooksKey?: string | null; cache?: DiscoveryPageCache; onCached?: (page: CatalogPage) => void }, signal?: AbortSignal): Promise<CatalogPage> {
       if (signal?.aborted) throw catalogCancelled();
       const page = Number.isSafeInteger(opts.page) && opts.page! > 0 ? opts.page! : 1;
       const language = browseLanguage(opts.language ?? 'any');
       if (!opts.source || opts.source === 'all') {
         const landing = isDiscoveryLanding(opts.query ?? '', opts.topic ?? '', opts.sort);
-        const requestedPeriod = opts.trendingPeriod === 'daily' ? 'daily' : 'now';
-        const url = landing ? discoveryLandingUrl(page, requestedPeriod) : discoverySearchUrl(opts.query ?? '', opts.topic ?? '', page, opts.sort, language);
-        const saved = await opts.cache?.read(url, language).catch(() => undefined);
+        const url = landing ? discoveryLandingUrl(page, language) : discoverySearchUrl(opts.query ?? '', opts.topic ?? '', page, opts.sort, language);
+        let saved = await opts.cache?.read(url, language).catch(() => undefined);
+        if (signal?.aborted) throw catalogCancelled();
+        if (!saved && landing && page === 1 && opts.cache) {
+          // Read old feed caches only; internal /trending routes are never fetched.
+          for (const period of ['now', 'daily']) {
+            if (signal?.aborted) throw catalogCancelled();
+            const legacy = await opts.cache.read(`https://openlibrary.org/trending/${period}.json?limit=18`, language).catch(() => undefined);
+            if (legacy) { saved = { ...legacy, page: { ...legacy.page, hasMore: false, total: null } }; break; }
+          }
+        }
         if (signal?.aborted) throw catalogCancelled();
         if (saved) opts.onCached?.({ ...saved.page, noticeKind: 'info', notice: 'Showing saved Open Library results while checking for updates…' });
         try {
-          let parsed: CatalogPage;
-          let period: 'now' | 'daily' = requestedPeriod;
-          const readPage = async (address: string): Promise<CatalogPage> => {
-            const value = await metadata(address, signal, landing ? { timeoutMs: 10000, attempts: 1 } : undefined);
-            if (signal?.aborted) throw catalogCancelled();
-            return landing ? parseDiscoveryLanding(value) : parseDiscoveryPage(value, page);
-          };
-          try { parsed = await readPage(url); }
-          catch (error) {
-            if (signal?.aborted) throw catalogCancelled();
-            // One independent feed after a recent-feed outage; never retry rate
-            // limits, mix periods on later pages, or run a match-all search.
-            const recoverable = error instanceof CatalogError &&
-              (['timeout', 'network', 'invalid', 'unavailable'].includes(error.kind) || error.kind === 'service' && (error.status === 422 || (error.status ?? 0) >= 500));
-            if (!landing || requestedPeriod === 'daily' || saved || !recoverable) throw error;
-            period = 'daily';
-            parsed = await readPage(discoveryLandingUrl(page, period));
-          }
-          if (landing) parsed = { ...parsed, trendingPeriod: period,
-            ...(period === 'daily' ? { noticeKind: 'recovery', notice: 'The recent feed is unavailable. Showing daily trending books; retry to check the recent feed again.' } : {}) };
-          // Trending is a small feed, not a language-filtered search endpoint.
-          // Filter its real page and retain its cursor so Load more can continue.
-          const result = landing && language !== 'any' ? { ...parsed, books: parsed.books.filter(book => languageMatches(book, language)) } : parsed;
+          const value = await metadata(url, signal);
+          if (signal?.aborted) throw catalogCancelled();
+          const parsed = parseDiscoveryPage(value, page);
+          const result = landing ? { ...parsed, collection: 'trending' as const } : parsed;
           void opts.cache?.write(url, result, language).catch(() => undefined);
           return result;
         } catch (error) {
@@ -84,7 +73,7 @@ export function createDiscoveryCatalog(deps: Dependencies, clock = Date.now) {
           throw error;
         }
       }
-      const provider = await deps.search({ ...opts, sort: opts.sort === 'most-popular' ? 'popular' : opts.sort, language, source: opts.source, page }, signal);
+      const provider = await deps.search({ ...opts, sort: opts.sort === 'most-popular' || opts.sort === 'trending' ? 'popular' : opts.sort, language, source: opts.source, page }, signal);
       if (signal?.aborted) throw catalogCancelled();
       const matches: CatalogBook[] = [];
       const skipMetadata = clock() < metadataUnavailableUntil;

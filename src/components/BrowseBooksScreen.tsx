@@ -237,7 +237,6 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState<number | null>(0);
   const [collection, setCollection] = useState<'trending' | undefined>();
-  const [trendingPeriod, setTrendingPeriod] = useState<'now' | 'daily' | undefined>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
@@ -328,7 +327,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setError(null);
     setNotice(null);
     setTotal(0);
-    setCollection(undefined); setTrendingPeriod(undefined);
+    setCollection(undefined);
     setItems([]);
     setPage(1);
     setHasMore(false);
@@ -343,7 +342,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     searchCatalog({ query, topic: effectiveTopic, page: 1, sort: catalogSort, language, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache,
       onCached: cached => {
         if (!alive.current || ctrl.signal.aborted || gen !== generation.current) return;
-        setItems(cached.books); setHasMore(false); setTotal(cached.total); setCollection(cached.collection); setTrendingPeriod(cached.trendingPeriod); setNotice(cached.notice ?? null); setNoticeKind(cached.noticeKind); setLoading(false);
+        setItems(cached.books); setHasMore(false); setTotal(cached.total); setCollection(cached.collection); setNotice(cached.notice ?? null); setNoticeKind(cached.noticeKind); setLoading(false);
       },
     }, ctrl.signal)
       .then((res) => {
@@ -351,7 +350,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         setItems(res.books);
         setHasMore(res.hasMore);
         setTotal(res.total);
-        setCollection(res.collection); setTrendingPeriod(res.trendingPeriod);
+        setCollection(res.collection);
         setNotice(res.notice ?? null); setNoticeKind(res.noticeKind);
         setLoading(false);
       })
@@ -389,7 +388,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const res = await searchCatalog({ query, topic: effectiveTopic, page: page + 1, sort: catalogSort, language, trendingPeriod, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache }, ctrl.signal);
+      const res = await searchCatalog({ query, topic: effectiveTopic, page: page + 1, sort: catalogSort, language, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache }, ctrl.signal);
       if (!alive.current || ctrl.signal.aborted || gen !== generation.current) return;
       setItems((prev) => {
         return mergeDiscoveryBooks(prev, res.books);
@@ -408,7 +407,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         setLoadingMore(false);
       }
     }
-  }, [loading, loadingMore, hasMore, error, query, effectiveTopic, catalogSort, source, sourceGoogleKey, page, showToast, discoveryCache, language, trendingPeriod]);
+  }, [loading, loadingMore, hasMore, error, query, effectiveTopic, catalogSort, source, sourceGoogleKey, page, showToast, discoveryCache, language]);
 
   // ---- download + import ----
   const downloadAndImport = async (item: CatalogBook) => {
@@ -572,7 +571,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     </View>
   );
 
-  const sortOptions = SORT_OPTIONS.filter(option => (option.id !== 'releaseDate' || newestSources.includes(source)) && (option.id !== 'mostPopular' || source === 'all' && !checkedOnly)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: checkedOnly ? 'Recently checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending now' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
+  const sortOptions = SORT_OPTIONS.filter(option => (option.id !== 'releaseDate' || newestSources.includes(source)) && (option.id !== 'mostPopular' || source === 'all' && !checkedOnly)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: checkedOnly ? 'Recently checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
   const currentSortLabel = sortOptions.find(option => option.id === sortBy)?.label ?? 'Relevance';
   const currentSubjectLabel = topicId === 'popular' ? 'All subjects' : topicLabel;
   const layoutLabel = viewMode === 'list' ? 'List' : `${columns} columns`;
@@ -599,7 +598,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     <View style={styles.countRow}>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={styles.count}>
-          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' && sortBy === 'popularity' ? trendingPeriod === 'daily' ? 'Daily trending' : 'Trending' : currentSortLabel}{!loading && !error && items.length > 0 ? ` · ${total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}` : ''}
+          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' && sortBy === 'popularity' ? 'Trending' : currentSortLabel}{!loading && !error && items.length > 0 ? ` · ${total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}` : ''}
         </Text>
         <Text style={styles.filterSummary}>{filterSummary}</Text>
       </View>

@@ -3,7 +3,7 @@ import type { CatalogBook, CatalogPage, CatalogSort } from './catalog';
 import { record } from './catalogProviders';
 import { CatalogError } from './catalogRequest';
 
-export type DiscoverySort = CatalogSort | 'most-popular';
+export type DiscoverySort = CatalogSort | 'most-popular' | 'trending';
 export const DISCOVERY_PAGE_SIZE = 18;
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && Boolean(v.trim())).map(v => v.trim()) : [];
 export const discoveryText = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -13,19 +13,16 @@ export function openLibraryCover(id: unknown): string {
 }
 const fields = 'key,title,author_name,cover_i,first_publish_year,edition_count,ia,language';
 export const isDiscoveryLanding = (query: string, topic: string, sort: DiscoverySort = 'popular') => !literal(query) && !topic.trim() && sort !== 'descending' && sort !== 'most-popular';
-export function discoveryLandingUrl(page: number, period: 'now' | 'daily' = 'now'): string {
-  // Use the same plain URL that works in the phone browser. Default work
-  // fields already include languages; custom fields create a different request.
-  const params = new URLSearchParams({ limit: String(DISCOVERY_PAGE_SIZE) });
-  if (page > 1) params.set('page', String(page));
-  return `https://openlibrary.org/trending/${period}.json?${params}`;
+export function discoveryLandingUrl(page: number, language = 'any'): string {
+  return discoverySearchUrl('', '', page, 'trending', language);
 }
 export function discoverySearchUrl(query: string, topic: string, page: number, sort: DiscoverySort = 'popular', language = 'any'): string {
   const text = literal(query), subject = literal(topic);
   const q = text && subject ? `(${text}) AND subject:"${subject}"` : text || (subject ? `subject:"${subject}"` : '*:*');
   const params = new URLSearchParams({ q, fields, limit: String(DISCOVERY_PAGE_SIZE), page: String(page) });
   if (languageIso(language)) params.set('language', languageIso(language));
-  if (sort === 'most-popular') params.set('sort', 'readinglog');
+  if (sort === 'trending') params.set('sort', 'trending');
+  else if (sort === 'most-popular') params.set('sort', 'readinglog');
   else if (sort === 'descending') params.set('sort', 'new');
   else if (!query.trim()) params.set('sort', 'editions');
   params.set('spellcheck_count', '0');
@@ -54,17 +51,6 @@ export function parseDiscoveryPage(value: unknown, page = 1): CatalogPage {
   }
   if (value.docs.length && !books.length) throw new CatalogError('invalid');
   return { books: mergeDiscoveryBooks([], books), hasMore: page * DISCOVERY_PAGE_SIZE < Number(value.numFound), total: Number(value.numFound) };
-}
-/** Trending returns work documents, with no whole-catalog count. */
-export function parseDiscoveryLanding(value: unknown): CatalogPage {
-  if (!record(value) || !Array.isArray(value.works) || value.works.length > 1000) throw new CatalogError('invalid');
-  const works = value.works.slice(0, DISCOVERY_PAGE_SIZE).map(work => {
-    if (!record(work)) return work;
-    const authors = Array.isArray(work.authors) ? work.authors.filter(record).map(author => author.name) : [];
-    return { ...work, author_name: Array.isArray(work.author_name) ? work.author_name : authors, cover_i: work.cover_i ?? work.cover_id };
-  });
-  const parsed = parseDiscoveryPage({ docs: works, numFound: works.length });
-  return { ...parsed, collection: 'trending', total: null, hasMore: value.works.length >= DISCOVERY_PAGE_SIZE };
 }
 function sameAuthor(a: string, b: string): boolean {
   const tokens = (name: string) => discoveryText(name.replace(/\b\d{4}\b/g, '')).split(' ').filter(part => part.length > 1);

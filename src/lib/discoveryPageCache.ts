@@ -52,7 +52,7 @@ function publicPage(value: unknown): CatalogPage | undefined {
       detailUrl: `https://openlibrary.org/works/${book.openLibraryWorkId}.json` });
   }
   if (new Set(books.map(book => book.id)).size !== books.length) return;
-  return { books, hasMore: value.hasMore, total: value.total as number | null, ...(value.collection === 'trending' ? { collection: 'trending' as const, ...(value.trendingPeriod === 'daily' || value.trendingPeriod === 'now' ? { trendingPeriod: value.trendingPeriod } : {}) } : {}) };
+  return { books, hasMore: value.hasMore, total: value.total as number | null, ...(value.collection === 'trending' ? { collection: 'trending' as const } : {}) };
 }
 export function createDiscoveryPageCache(storage: Partial<CacheStorage>, clock = Date.now): DiscoveryPageCache | undefined {
   if (!storage.storageKey || !storage.loadJSON || !storage.saveJSONStrict) return;

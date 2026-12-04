@@ -65,6 +65,6 @@ test('plain startup URLs reuse older custom-field feed pages and retain their da
  const f=fixture();const legacy='https://openlibrary.org/trending/now.json?limit=18&page=1&fields=key%2Ctitle%2Clanguage';
  const p={...page(),collection:'trending',trendingPeriod:'daily',total:null};await f.cache.write(legacy,p,'en');
  const raw=JSON.parse([...f.shared.values()][0]);raw.pages[0].url=legacy;f.shared.set([...f.shared.keys()][0],JSON.stringify(raw));
- const saved=await f.cache.read('https://openlibrary.org/trending/now.json?limit=18','en');assert.equal(saved.page.trendingPeriod,'daily');assert.equal(saved.page.books[0].id,'openlibrary-OL1W');
+ const saved=await f.cache.read('https://openlibrary.org/trending/now.json?limit=18','en');assert.equal(saved.page.trendingPeriod,undefined);assert.equal(saved.page.books[0].id,'openlibrary-OL1W');
  assert.equal(await f.cache.read('https://openlibrary.org/trending/now.json?limit=18&page=2','en'),undefined);assert.equal(await f.cache.read('https://openlibrary.org/trending/now.json?limit=18','fr'),undefined);
 });

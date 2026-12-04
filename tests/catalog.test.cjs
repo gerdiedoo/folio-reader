@@ -5,7 +5,7 @@ const Module = require('node:module');
 const { test } = require('node:test');
 const ts = require('typescript');
 function fixture({ fetcher = async () => { throw Error('offline'); }, transfers = [] } = {}) {
-  const timers = new Map(), modules = new Map(), files = new Map(), attempts = [], writes = [];
+  const timers = new Map(), modules = new Map(), files = new Map(), attempts = [], writes = [], metadataSlots = [];
   let nextTimer = 1, now = 1000000;
   class File {
     constructor(...parts) {
@@ -44,10 +44,16 @@ function fixture({ fetcher = async () => { throw Error('offline'); }, transfers 
       return require(name);
     };
     loaded._compile("const {fetcher: fetch, Date, setTimeout, clearTimeout} = require('__env');\n" + ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText, filename);
+    if (filename.endsWith('/openLibraryRequest.ts')) {
+      // Use the real queue, advancing only its pacing clock instead of sleeping.
+      loaded.exports.requestOpenLibrary = loaded.exports.createOpenLibraryRequest(undefined, () => now, (fn, ms) => {
+        metadataSlots.push(ms); now += ms; queueMicrotask(fn); return 1;
+      });
+    }
     return loaded.exports;
   }
   return { ...load('../src/lib/catalog.ts'), providers: load('../src/lib/catalogProviders.ts'), extras: load('../src/lib/extraCatalogProviders.ts'), request: load('../src/lib/catalogRequest.ts').catalogRequest,
-    timers, files, attempts, writes, advance: ms => { now += ms; }, fire: ms => { const entry = [...timers].find(([, t]) => t.ms === ms); assert.ok(entry, 'Missing deadline'); timers.delete(entry[0]); entry[1].fn(); } };
+    timers, files, attempts, writes, metadataSlots, advance: ms => { now += ms; }, fire: ms => { const entry = [...timers].find(([, t]) => t.ms === ms); assert.ok(entry, 'Missing deadline'); timers.delete(entry[0]); entry[1].fn(); } };
 }
 const response = data => ({ ok: true, status: 200, json: async () => data, text: async () => data });
 const gutBook = (id = 1342) => ({ id, title: 'Pride and Prejudice', authors: [{ name: 'Austen, Jane' }], formats: { 'application/epub+zip': `http://www.gutenberg.org/ebooks/${id}.epub.noimages`, 'image/jpeg': `https://www.gutenberg.org/cover.jpg` }, subjects: ['Fiction'], download_count: 20 });
@@ -235,6 +241,7 @@ test('Open Library only accepts public-access works and keeps safe Archive IDs f
  } });
  const page = await f.searchCatalog({ source: 'openlibrary', query: 'Public' });
  assert.equal(page.books.length, 1); assert.equal(page.books[0].id, 'openlibrary-OL1W'); assert.deepEqual(page.books[0].archiveIds, ['public-book']);
+ assert.equal(page.books[0].coverUrl,'https://covers.openlibrary.org/b/id/12-L.jpg?default=false');
 });
 
 test('Open Library downloads recheck Archive restrictions and do not send borrow-only files to native storage', async () => {
@@ -392,4 +399,32 @@ test('English-only sources do not silently return English EPUBs under another la
  const requests=[],f=fixture({fetcher:async url=>{requests.push(url);throw Error('Unexpected request');}});
  for(const source of ['standard','wikisource']){const result=await f.searchCatalog({source,language:'fr'});assert.deepEqual(result.books,[]);assert.equal(result.hasMore,false);assert.match(result.notice,/English/);}
  assert.equal(requests.length,0);
+});
+
+
+test('HTTP Retry-After seconds and dates are retained and do not cause immediate retries',async()=>{
+ for(const [header,expected] of [['30',30000],['Thu, 01 Jan 1970 00:17:10 GMT',30000]]){
+  let calls=0;const f=fixture({fetcher:async()=>{calls++;return {ok:false,status:503,headers:{get:()=>header}};}});
+  await assert.rejects(f.request('https://openlibrary.org/search.json?q=books','json'),e=>e.kind==='service'&&e.retryAfterMs===expected);assert.equal(calls,1);
+ }
+});
+test('invalid Retry-After values are ignored and Folio identifies its public project without a false version',async()=>{
+ let identity;const f=fixture({fetcher:async(_url,options)=>{identity=options.headers['User-Agent'];return {ok:false,status:429,headers:{get:()=> 'invalid'}};}});
+ await assert.rejects(f.request('https://openlibrary.org/search.json?q=books','json'),e=>e.kind==='rate'&&e.retryAfterMs===undefined);
+ assert.match(identity,/FolioReader/);assert.match(identity,/https:\/\/github.com\/gerdiedoo\/folio-reader/);assert.doesNotMatch(identity,/Folio\/1\.0/);
+});
+
+
+test('malformed numeric Retry-After values are not interpreted as calendar dates',async()=>{
+ for(const header of ['1.5','-1','']){
+  const f=fixture({fetcher:async()=>({ok:false,status:429,headers:{get:()=>header}})});
+  await assert.rejects(f.request('https://openlibrary.org/search.json?q=books','json'),e=>e.retryAfterMs===undefined);
+ }
+});
+
+
+test('legacy Open Library EPUB lookups share the same paced metadata queue',async()=>{
+ const f=fixture({fetcher:async()=>response({numFound:0,docs:[]})});
+ await f.searchCatalog({source:'openlibrary',query:'first'});await f.searchCatalog({source:'openlibrary',query:'second'});
+ assert.equal(f.metadataSlots.length,1);assert.ok(f.metadataSlots[0]>=1100);
 });

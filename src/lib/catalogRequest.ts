@@ -1,5 +1,5 @@
 export class CatalogError extends Error {
-  constructor(public readonly kind: 'network' | 'timeout' | 'service' | 'rate' | 'invalid' | 'file' | 'unavailable' | 'size' | 'configuration' | 'credentials', public readonly status?: number) {
+  constructor(public readonly kind: 'network' | 'timeout' | 'service' | 'rate' | 'invalid' | 'file' | 'unavailable' | 'size' | 'configuration' | 'credentials', public readonly status?: number, public readonly retryAfterMs?: number) {
     super({
       credentials: 'Google Books could not authorize this request. Check the saved key’s Books API access and quota in Google Books setup.',
       configuration: 'Google Books needs your own API key. Open Google Books setup to add one, or choose another source.',
@@ -14,6 +14,14 @@ export class CatalogError extends Error {
     }[kind]);
     this.name = 'CatalogError';
   }
+}
+/** Retry-After is either seconds or an HTTP date; never sleep inside a request. */
+export function retryAfterMilliseconds(value: string | null | undefined, now = Date.now()): number | undefined {
+  if (!value?.trim()) return undefined;
+  const text = value.trim();
+  if (!/^\d+$/.test(text) && !/^[A-Za-z]{3}/.test(text)) return undefined;
+  const delay = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now;
+  return Number.isSafeInteger(delay) ? Math.max(0, delay) : undefined;
 }
 export function catalogCancelled(): Error { const error = new Error('Download cancelled.'); error.name = 'AbortError'; return error; }
 /** A deadline covers headers AND body, even if the transport ignores abort. */
@@ -31,8 +39,8 @@ export async function catalogRequest(url: string, format: 'json' | 'text', signa
     try {
       const request = Promise.resolve().then(async () => {
         if (controller.signal.aborted) throw catalogCancelled();
-        const res = await fetch(url, { signal: controller.signal, headers: { Accept: format === 'json' ? 'application/json' : 'text/html, application/atom+xml;q=0.9, application/xml;q=0.8', 'User-Agent': 'Folio/1.0 (https://github.com/gerdiedoo/folio-reader)' } });
-        if (!res.ok) throw new CatalogError(/^https:\/\/www\.googleapis\.com\/books\/v1\//.test(url) && [401, 403].includes(res.status) ? 'credentials' : res.status === 429 ? 'rate' : res.status === 404 || res.status === 410 ? 'unavailable' : 'service', res.status);
+        const res = await fetch(url, { signal: controller.signal, headers: { Accept: format === 'json' ? 'application/json' : 'text/html, application/atom+xml;q=0.9, application/xml;q=0.8', 'User-Agent': 'FolioReader (+https://github.com/gerdiedoo/folio-reader)' } });
+        if (!res.ok) throw new CatalogError(/^https:\/\/www\.googleapis\.com\/books\/v1\//.test(url) && [401, 403].includes(res.status) ? 'credentials' : res.status === 429 ? 'rate' : res.status === 404 || res.status === 410 ? 'unavailable' : 'service', res.status, [429, 503].includes(res.status) ? retryAfterMilliseconds(res.headers?.get?.('Retry-After')) : undefined);
         try { return await (format === 'json' ? res.json() : res.text()); }
         catch { throw new CatalogError('invalid'); }
       });
@@ -40,7 +48,7 @@ export async function catalogRequest(url: string, format: 'json' | 'text', signa
     } catch (error) {
       if (signal?.aborted) throw catalogCancelled();
       const failure = error instanceof CatalogError ? error : new CatalogError('network');
-      if (attempt + 1 < attempts && (failure.kind === 'network' || (failure.kind === 'service' && (failure.status ?? 0) >= 500))) continue;
+      if (failure.retryAfterMs === undefined && attempt + 1 < attempts && (failure.kind === 'network' || (failure.kind === 'service' && (failure.status ?? 0) >= 500))) continue;
       throw failure;
     } finally {
       clearTimeout(timer!);
