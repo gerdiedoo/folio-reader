@@ -1065,12 +1065,12 @@ a fresh APK; it cannot be tested by reusing the previous signed APK.
 3. Change sort, filter and search. Verify selected IDs stay selected, hidden
    selections are counted, and Select shown / Deselect shown affect only matching
    books and re-import placeholders. Zero selected disables Remove.
-4. Tap Remove. Verify the confirmation names exactly the selected books and
+4. Tap Remove. Expand **View selected titles** and verify the confirmation names exactly the selected books and
    explains removal of their saved work. Cancel and Android Back must not delete
    anything. Exiting selection restores normal tap-to-details and cover editing.
 5. Create bookmarks, notes and vocabulary in two expendable books; leave a third
-   book unselected. Remove the pair with one confirmation. After Open Library and
-   a process restart, verify only that pair and its saved work are gone. Confirm
+   book unselected. Remove the pair with one confirmation. After Library returns automatically and
+   after a process restart, verify only that pair and its saved work are gone. Confirm
    the unselected book's progress, cover and annotations are unchanged.
 6. On a disposable test device, interrupt a confirmed removal with a process
    stop. Reopen and allow recovery to finish. It must complete the recorded batch

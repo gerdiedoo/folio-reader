@@ -2006,13 +2006,15 @@ test('unavailable haptics do not prevent selection, and accessibility actions ca
   }
 });
 
-test('bulk confirmation blocks duplicate deletion and dismissal until acknowledged, and displays all selected titles', async () => {
+test('bulk confirmation blocks duplicate deletion and dismissal until acknowledged, and lets readers expand the selected titles', async () => {
   let complete, calls = 0, closed = 0;
   const h = harness({ runEffects: true }), { BookRemovalDialog } = h.load('../src/components/BookRemovalDialog.tsx');
   const props = { titles: ['Amber', 'Brook'], onClose: () => { closed++; }, onRemove: () => { calls++; return new Promise(resolve => { complete = resolve; }); } };
   let root = h.render(BookRemovalDialog, props);
-  const content = elements(root).flatMap(node => node.props?.children).filter(value => typeof value === 'string').join(' ');
-  assert.match(content, /Remove 2 books/); assert.match(content, /Amber/); assert.match(content, /Brook/);
+  assert.doesNotMatch(renderedText(root), /Amber|Brook/);
+  const disclosure = elements(root).find(node => node.props?.accessibilityState?.expanded === false);
+  disclosure.props.onPress(); root = h.render(BookRemovalDialog, props);
+  assert.match(renderedText(root), /Amber/); assert.match(renderedText(root), /Brook/);
   const pending = labelled(root, 'Remove 2 books from Library').onPress(); labelled(root, 'Remove 2 books from Library').onPress(); root = h.render(BookRemovalDialog, props);
   labelled(root, 'Keep these books').onPress(); root.props.onClose(); assert.equal(closed, 0); assert.equal(calls, 1);
   assert.equal(labelled(root, 'Remove 2 books from Library').disabled, true);

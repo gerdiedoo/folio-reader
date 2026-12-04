@@ -108,7 +108,7 @@ function getLocalDateKey(): string {
 
 type PortableJob = { kind: 'export'; includeOriginals: boolean } | { kind: 'restore'; backup: PreparedBackup; preferences: boolean; recoverMatching?: boolean } | { kind: 'remove'; bookIds: readonly string[]; recoveryIds?: readonly string[] };
 interface ReadingSpaceProps { user: UserProfile | null; scope: string; hasLegacyData: boolean; authError?: string; onClearAuthError?: () => void }
-function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob }: ReadingSpaceProps & { onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult> }) {
+function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob, removalNotice }: ReadingSpaceProps & { removalNotice?: string; onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult> }) {
   const storage = useMemo(() => createReplicatedStore(createLocalStore(scope), randomUUID, Boolean(user)), [scope]);
   const { loadJSON, removeBookFiles, saveJSON, savePages } = storage;
   const epubSources = useEpubSourcePreferences(storage);
@@ -117,6 +117,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   const cloud = useMemo(() => createSyncAccountRepository(supabase, user?.id ?? null, storage), [user?.id, storage]);
   const { fetchBooksFromSupabase, fetchReadingGoalFromSupabase, fetchLibraryBackup, saveLibraryBackup, upsertBookToSupabase, upsertReadingGoalToSupabase } = cloud;
   const { message: toastMessage, showMessage: showToast } = useFeedbackMessage();
+  useEffect(() => { if (removalNotice) showToast(removalNotice); }, [removalNotice, showToast]);
   const highlightArchive = useHighlightArchive(storage, cloud, showToast);
   const highlights = highlightArchive.items;
   const lexiconArchive = useLexiconArchive(storage, cloud, showToast);
@@ -1169,9 +1170,9 @@ function ReadingSpace(props: ReadingSpaceProps) {
           const titles = await removeBooksWithRecovery(storage, job.bookIds, job.recoveryIds);
           let filesRemain = true;
           try { filesRemain = (await createLibraryStore(storage).cleanupFiles(storage.removeBookFiles)).pendingFileRemovals.length > 0; } catch { /* Retry on reopening. */ }
-          const result = { removed: true, message: `${titles.length === 1 ? `“${titles[0]}”` : `${titles.length} books`} removed on this device.${filesRemain ? ' Some local files still need cleanup.' : ''}` };
+          const result = { removed: true, message: `${titles.length === 1 ? 'Book' : `${titles.length} books`} removed.${filesRemain ? ' File cleanup pending.' : ''}` };
           removalReply.current?.(result); removalReply.current = null;
-          if (active) { setMessage(result.message); setPhase('done'); }
+          if (active) { setMessage(result.message); setPhase('ready'); }
         } else setPhase('ready');
       } catch (error) {
         let pending = true, importPending = false;
@@ -1193,9 +1194,9 @@ function ReadingSpace(props: ReadingSpaceProps) {
     if (running.current) return Promise.resolve({ removed: false, message: 'Another library operation is still in progress.' });
     return new Promise(resolve => { removalReply.current = resolve; requestJob({ kind: 'remove', bookIds: [...bookIds], recoveryIds: [...recoveryIds] }); });
   };
-  if (phase === 'ready') return <FolioApp {...props} onPortableJob={requestJob} onRemovalJob={requestRemoval} />;
+  if (phase === 'ready') return <FolioApp {...props} removalNotice={job?.kind === 'remove' ? message : undefined} onPortableJob={requestJob} onRemovalJob={requestRemoval} />;
   return <View style={[styles.app, styles.center, { padding: 24, gap: 16 }]}>
-    {phase === 'working' ? <>
+    {phase === 'working' && job?.kind === 'remove' ? <ActivityIndicator accessibilityLabel="Removing books" /> : phase === 'working' ? <>
       <ActivityIndicator accessibilityLabel={job?.kind === 'export' ? 'Preparing safety copy' : 'Opening and recovering your reading space'} />
       <Text accessibilityLiveRegion="polite">{job?.kind === 'export' ? 'Preparing your safety copy…' : 'Checking and saving your reading space…'}</Text>
     </> : <>

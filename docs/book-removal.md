@@ -22,7 +22,8 @@ Disappearing books are pruned from selection. Library loading/errors prevent ent
 
 ## Confirm removal
 
-Remove opens one confirmation listing the selected titles and explaining that
+Remove opens a compact confirmation with the book title or selection count.
+Choose **View selected titles** to review a batch. The confirmation explains that
 saved files, bookmarks, highlights, notes and vocabulary will be removed too.
 Cancellation keeps the selection. Zero selected books disables Remove. The dialog
 blocks repeated submission and dismissal while the operation is pending. Singular
@@ -30,8 +31,7 @@ removal from book details uses the same persistence path.
 
 Before starting, the app checks library/bookmark/note/vocabulary readiness and
 rejects concurrent cover saves or removals. The reading UI unmounts during the job
-so background archive hooks cannot overwrite it. A completed job reports the book
-count and offers **Open Library**. An error leads to recovery instead of claiming
+so background archive hooks cannot overwrite it. Completion returns directly to Library with a brief message above the tabs. An error leads to recovery instead of claiming
 that all selected books have been kept or removed.
 
 ## Recovery and synchronization

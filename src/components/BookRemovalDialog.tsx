@@ -11,6 +11,7 @@ export function BookRemovalDialog({ title, titles, onRemove, onClose }: ({ title
   const palette = useAppTheme(), styles = useMemo(() => createStyles(palette), [palette]);
   const names = titles ?? [title!], multiple = names.length > 1;
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const [showTitles, setShowTitles] = useState(false);
   const pending = useRef(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const close = () => { if (!pending.current) onClose(); };
@@ -24,12 +25,15 @@ export function BookRemovalDialog({ title, titles, onRemove, onClose }: ({ title
     } catch { if (mounted.current) setError(`Removal could not be confirmed. Check ${multiple ? 'these books' : 'this book'} in Library before trying again.`); }
     finally { pending.current = false; if (mounted.current) setBusy(false); }
   };
-  return <ModalShell onClose={close} maxWidth={400}>
-    <ScrollView contentContainerStyle={styles.body}>
+  return <ModalShell onClose={close} maxWidth={360}>
+    <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={styles.body}>
       <Text accessibilityRole="header" style={styles.title}>{multiple ? `Remove ${names.length} books?` : 'Remove book?'}</Text>
-      <Text style={styles.text}>{multiple ? 'Remove these books and their' : `Remove “${names[0]}” and its`} saved files, bookmarks, highlights, notes and vocabulary from this Library.</Text>
-      {multiple && names.map((name, index) => <Text key={index} style={styles.text}>• {name}</Text>)}
-      <Text style={styles.text}>Export notes or cards you want to keep first. Account removals sync when connected; other devices may keep downloaded files.</Text>
+      {!multiple && <Text numberOfLines={2} style={styles.bookName}>{names[0]}</Text>}
+      <Text style={styles.text}>Also removes saved files, bookmarks, highlights, notes and vocabulary. Account changes sync when online.</Text>
+      {multiple && <Pressable onPress={() => setShowTitles(current => !current)} disabled={busy}
+        accessibilityRole="button" accessibilityState={{ expanded: showTitles, disabled: busy }}
+        style={styles.disclosure}><Text style={styles.link}>{showTitles ? 'Hide titles' : 'View selected titles'}</Text></Pressable>}
+      {multiple && showTitles && names.map((name, index) => <Text key={index} style={styles.text}>{name}</Text>)}
       {error && <Text accessibilityRole="alert" style={styles.text}>{error}</Text>}
       <View style={styles.actions}>
         <Pressable onPress={close} disabled={busy} accessibilityRole="button" accessibilityLabel={multiple ? 'Keep these books' : 'Keep this book'} accessibilityState={{ disabled: busy }} style={styles.button}><Text style={styles.text}>Cancel</Text></Pressable>
@@ -39,6 +43,7 @@ export function BookRemovalDialog({ title, titles, onRemove, onClose }: ({ title
   </ModalShell>;
 }
 const createStyles = (palette: AppPalette) => StyleSheet.create({
-  body: { padding: 16, gap: 12 }, title: { ...type.headlineSm, color: palette.onSurface }, text: { ...type.bodyMd, color: palette.onSurface },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, button: { minHeight: 48, flexGrow: 1, flexBasis: 120, padding: 10, borderRadius: 8, backgroundColor: palette.surfaceContainer, alignItems: 'center', justifyContent: 'center' }, remove: { ...type.labelMd, color: '#fff' },
+  body: { padding: 16, gap: 6 }, title: { ...type.headlineSm, color: palette.onSurface }, bookName: { ...type.labelLg, color: palette.onSurface }, text: { ...type.bodySm, color: palette.muted },
+  disclosure: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' }, link: { ...type.labelMd, color: palette.primary },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 4 }, button: { minHeight: 44, paddingHorizontal: 16, paddingVertical: 6, borderRadius: 8, backgroundColor: palette.surfaceContainer, alignItems: 'center', justifyContent: 'center' }, remove: { ...type.labelMd, color: '#fff' },
 });

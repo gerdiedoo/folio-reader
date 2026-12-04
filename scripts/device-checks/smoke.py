@@ -437,7 +437,7 @@ def check_reimport_removal():
     adb('shell','rm','-f',device_db+'-wal',device_db+'-shm')
     adb('push',str(dbfile),device_db);adb('shell','chown',owner,device_db);adb('shell','chmod','600',device_db)
     launch();find('Folio Library');show_library_shelf()
-    tap_scrolled('Remove re-import entry '+names[0]);tap('Remove '+names[0]+' from Library');tap('Open Library')
+    tap_scrolled('Remove re-import entry '+names[0]);tap('Remove '+names[0]+' from Library');find('Book removed.');find('Folio Library')
     # Confirm durable removal before selecting the second entry after restart.
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');library_record()
     db=sqlite3.connect(dbfile)
@@ -447,7 +447,7 @@ def check_reimport_removal():
     show_library_shelf()
     x,y=reveal_library_book('Re-import '+names[1]+' from a local EPUB')
     adb('shell','input','swipe',str(x),str(y),str(x),str(y),'650')
-    tap('Remove 1 selected book');tap('Remove '+names[1]+' from Library');tap('Open Library')
+    tap('Remove 1 selected book');tap('Remove '+names[1]+' from Library');find('Book removed.');find('Folio Library')
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');after=library_record()
     db=sqlite3.connect(dbfile)
     try:saved=json.loads(db.execute('select value from catalystLocalStorage where key=?',(key,)).fetchone()[0])
