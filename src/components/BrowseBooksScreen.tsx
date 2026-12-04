@@ -1,3 +1,4 @@
+import { catalogCommunityKey } from '../lib/communityBooks';
 import { BROWSE_LANGUAGES, languageLabel, languageMatches } from '../lib/browseFilters';
 import { ALL_EPUB_SOURCES, sourceEnabled, type EpubSourceControls } from '../lib/epubSourcePreferences';
 import { checkedBooks } from '../lib/checkedEditions';
@@ -43,6 +44,7 @@ import { BookDownloadProgress } from './BookDownloadProgress';
 import { ExternalBookSearch } from './ExternalBookSearch';
 
 interface Props {
+  renderCommunity?: (book: CatalogBook) => React.ReactNode;
   sourceSettings?: EpubSourceControls;
   downloads?: DownloadControls;
   storage: LocalStore;
@@ -176,7 +178,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   gridColumns,
   onGridColumnsChange,
   onAddEpubBook,
-  onOpenBook,
+  onOpenBook, renderCommunity,
   showToast,
   onClose,
 }) => {
@@ -443,6 +445,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       // Discovery artwork takes precedence; existing source-only imports keep embedded art.
       if (item.coverUrl && (item.useDiscoveryCover || !book.coverUrl)) book.coverUrl = item.coverUrl;
       if (!book.annotation && item.description) book.annotation = item.description;
+      book.communityKey = catalogCommunityKey(item);
       book.coverStyle = item.useDiscoveryCover && !item.coverUrl ? 'typographic' : 'image';
       await onAddEpubBook(book, pages);
       if (!alive.current) return;
@@ -732,6 +735,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               <Text style={[styles.btnText, { color: palette.white }]}>{detailStatus === 'preparing' ? 'Preparing…' : detailStatus === 'downloading' ? 'Downloading…' : downloadErrors[detailBook.id] ? 'Retry download' : 'Add to Library'}</Text>
             </Pressable>
           )}
+          {renderCommunity?.(detailBook)}
           {downloadErrors[detailBook.id] && <Text accessibilityRole="alert" style={styles.rowError}>{downloadErrors[detailBook.id]}</Text>}
           <View style={styles.detailsSection}>
             <Text accessibilityRole="header" style={styles.detailsSectionTitle}>About this book</Text>

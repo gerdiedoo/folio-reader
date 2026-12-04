@@ -30,6 +30,8 @@ import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
+import { CommunityEntry } from './src/components/CommunitySheet';
+import { sharedBook } from './src/lib/communityBooks';
 import { ProfileModal } from './src/components/ProfileModal';
 import { JumpTarget, ReaderView } from './src/components/ReaderView';
 import { SearchModal } from './src/components/SearchModal';
@@ -904,6 +906,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
+            renderCommunity={book => <CommunityEntry userId={user?.id} resolveBook={async () =>
+              sharedBook(book, 'epubUrl' in book || book.communityKey ? undefined : await loadAdded())} signIn={handleGoogleSignIn} />}
             sourceSettings={epubSources}
             bookmarkCount={bookmarks.length}
             onOpenBookmarks={() => setLibraryBookmarksOpen(true)}
@@ -1064,6 +1068,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       }} />}
       {isProfileOpen && (
         <ProfileModal
+          communityEntry={<CommunityEntry userId={user?.id} signIn={handleGoogleSignIn} />}
           goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
           hasLegacyData={hasLegacyData}
           authError={authError}

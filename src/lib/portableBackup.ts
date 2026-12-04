@@ -43,7 +43,7 @@ export function portableBook(value: unknown): Book {
     (b.genres !== undefined && (!Array.isArray(b.genres) || !b.genres.every(s => typeof s === 'string')))) return fail();
   const result: Book = { id: b.id, title: b.title, author: b.author, coverUrl: '', currentPage: b.currentPage, totalPages: b.totalPages,
     progressPercent: b.progressPercent, minutesLeft: b.minutesLeft, currentChapter: b.currentChapter, lastOpened: b.lastOpened, coverAlt: b.coverAlt };
-  for (const key of ['annotation', 'documentLanguage', 'documentIdentifier', 'documentFingerprint', 'fileFormat'] as const) {
+  for (const key of ['annotation', 'documentLanguage', 'documentIdentifier', 'communityKey', 'documentFingerprint', 'fileFormat'] as const) {
     if (b[key] !== undefined) { if (typeof b[key] !== 'string') return fail(); result[key] = b[key]; }
   }
   if (b.readingCopyOf !== undefined) { if (typeof b.readingCopyOf !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(b.readingCopyOf)) return fail(); result.readingCopyOf = b.readingCopyOf; }

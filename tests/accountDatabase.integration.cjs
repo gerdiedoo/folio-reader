@@ -141,6 +141,49 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
       const report=sql(fs.readFileSync(path.join(root,'docs/main-backend-check.sql'),'utf8'));
       assert.match(report,/PASS/);assert.doesNotMatch(report,/CHECK SETUP/);
     });
+    await t.test('community publishing, readlist visibility and list moderation across two accounts', () => {
+      const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612040001_community.sql'), 'utf8');
+      sql(migration);
+      const list = '12345678-0000-4000-8000-000000000001';
+      const key = "'openlibrary-OL123W','Example','Author'";
+      sql(role(A, `
+        insert into reader_readlist(book_key,title,author) values (${key});
+        insert into reader_profiles(handle) values ('first_reader');
+        insert into reader_reviews(book_key,title,author,rating) values (${key},4);
+        insert into reader_reviews(book_key,title,author,rating,body) values (${key},5,'Read it twice')
+          on conflict(user_id,book_key) do update set rating=excluded.rating, body=excluded.body;
+        insert into reader_lists(id,name) values ('${list}','Short novels');
+        insert into reader_list_books(list_id,book_key,title,author) values ('${list}',${key}) on conflict do nothing;
+      `));
+      sql(migration); // Existing records survive an operator retry.
+      sql(role(B, `
+        insert into reader_profiles(handle) values ('second_reader');
+        ${check('(select count(*)=0 from reader_readlist)', 'Private readlist was visible')}
+        ${check("(select count(*)=1 from reader_reviews where rating=5 and body='Read it twice')", 'Review unavailable')}
+        ${check("(select count(*)=1 from reader_lists join reader_profiles using(user_id) where handle='first_reader')", 'Profile list unavailable')}
+        ${check('(select count(*)=1 from reader_list_books)', 'List books unavailable')}
+        insert into reader_comments(list_id,body) values ('${list}','Good choice.');
+        ${denied(`insert into reader_list_books(list_id,book_key,title,author) values ('${list}','forged','x','x')`)}
+        ${denied(`insert into reader_comments(user_id,list_id,body) values ('${A}','${list}','forged')`)}
+        update reader_reviews set rating=1 where user_id='${A}';
+        delete from reader_lists where id='${list}'; delete from reader_list_books;
+        update reader_profiles set share_readlist=true where user_id='${A}';
+        ${check('(select count(*)=0 from reader_readlist)', 'Another user shared a readlist')}
+      `));
+      sql(role(A, `
+        ${check('(select count(*)=1 from reader_comments)', 'Comment unavailable')}
+        ${check('(select count(*)=1 from reader_list_books)', 'Another user removed a book')}
+        ${check('(select count(*)=1 from reader_reviews where rating=5)', 'Another user edited a review')}
+        update reader_profiles set share_readlist=true;
+        delete from reader_comments where list_id='${list}';
+      `));
+      sql(role(B, check('(select count(*)=1 from reader_readlist)', 'Shared readlist unavailable')));
+      sql(role(A, `update reader_profiles set share_readlist=false; delete from reader_lists where id='${list}';`));
+      sql(role(B, check('(select count(*)=0 from reader_readlist)', 'Readlist remained public') +
+        check('(select count(*)=0 from reader_list_books)', 'Orphaned list book') +
+        check('(select count(*)=0 from reader_comments)', 'Comment removal failed')));
+      sql('set role anon; ' + denied('select * from reader_profiles') + ' reset role;');
+    });
   } finally {
     try { if (created) docker('rm', '-f', container); } catch { /* Nothing created or already removed. */ }
   }

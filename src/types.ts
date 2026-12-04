@@ -74,6 +74,7 @@ export interface Book {
   documentLanguage?: string;
   documentIdentifier?: string;
   documentFingerprint?: string;
+  communityKey?: string;
   fileFormat?: string;
   fileSizeBytes?: number;
   fileLocation?: string;

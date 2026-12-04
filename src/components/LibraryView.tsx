@@ -29,7 +29,7 @@ import type { LocalStore } from '../lib/localStore';
 import { colors, F, NAV_SPACE, type } from '../theme';
 import { AppPalette, useAppTheme } from '../AppTheme';
 import { Book, BookContentPage, ReadingGoal } from '../types';
-import { LibraryRecoveryBook } from '../lib/catalog';
+import { LibraryRecoveryBook, type CatalogBook } from '../lib/catalog';
 import { BookRemovalDialog } from './BookRemovalDialog';
 import { BookCover, CLOTH, ClothTint } from './BookCover';
 import { BrowseBooksScreen } from './BrowseBooksScreen';
@@ -43,6 +43,7 @@ import { renderShelfChip, renderShelfSort, renderShelfViewOptions, shelfStyles }
 import type { EpubSourceControls } from '../lib/epubSourcePreferences';
 
 interface LibraryViewProps {
+  renderCommunity?: (book: Book | CatalogBook) => React.ReactNode;
   sourceSettings?: EpubSourceControls;
   visible?: boolean;
   searchRequest?: number;
@@ -113,7 +114,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   visible: isVisible = true,
   searchRequest = 0,
   onSearchRequestHandled,
-  storage, sourceSettings,
+  storage, sourceSettings, renderCommunity,
   bookmarkCount = 0, onOpenBookmarks,
   books,
   availableBookIds,
@@ -360,6 +361,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <View style={[styles.detailsStatusDot, { backgroundColor: isBookFinished(selectedBook) ? colors.tertiary : colors.primary }]} />
             <Text style={styles.detailsStatusText}>{status}</Text>
           </View>
+          {renderCommunity?.(selectedBook)}
         </View>
 
         <Pressable
@@ -812,7 +814,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     </View>
       {browseOpen && (
         <BrowseBooksScreen
-          storage={storage} sourceSettings={sourceSettings}
+          storage={storage} sourceSettings={sourceSettings} renderCommunity={renderCommunity}
           books={books}
           availableBookIds={availableBookIds}
           viewMode={browseViewMode}

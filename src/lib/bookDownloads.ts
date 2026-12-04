@@ -1,3 +1,4 @@
+import { catalogCommunityKey } from './communityBooks';
 import type { Book, BookContentPage } from '../types';
 import type { CatalogBook } from './catalog';
 export interface DownloadJob { id: string; item: CatalogBook; state: 'queued' | 'downloading' | 'preparing' | 'error' | 'added'; progress: number; bookId?: string; error?: string }
@@ -77,6 +78,7 @@ export function createBookDownloads(deps: Dependencies) {
       if (ctrl.signal.aborted) throw Error('Download cancelled.');
       if (job.item.coverUrl && (job.item.useDiscoveryCover || !parsed.coverUrl)) parsed.coverUrl = job.item.coverUrl;
       if (!parsed.annotation && job.item.description) parsed.annotation = job.item.description;
+      parsed.communityKey = catalogCommunityKey(job.item);
       parsed.coverStyle = job.item.useDiscoveryCover && !job.item.coverUrl ? 'typographic' : 'image';
       await patch(job.id, { bookId: parsed.id });
       if (stopped) { deps.discard(parsed); return; }

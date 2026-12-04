@@ -1,0 +1,56 @@
+import { supabase } from './supabase';
+import type { SharedBook } from './communityBooks';
+
+export interface Reader { user_id: string; handle: string; share_readlist: boolean }
+export interface ReadingList { id: string; user_id: string; name: string; reader_profiles: { handle: string } }
+export interface Review extends SharedBook { user_id: string; rating: number | null; body: string; reader_profiles: { handle: string } }
+export interface Comment { id: string; user_id: string; body: string; reader_profiles: { handle: string } }
+export const PAGE_SIZE = 20;
+const range = (page: number): [number, number] => [page * PAGE_SIZE, (page + 1) * PAGE_SIZE];
+const bookFields = 'book_key,title,author';
+const listFields = 'id,user_id,name,reader_profiles!inner(handle)';
+const reviewFields = 'book_key,title,author,user_id,rating,body,reader_profiles!inner(handle)';
+
+async function result<T>(query: PromiseLike<{ data: T; error: null } | { data: null; error: { code?: string; message: string } }>) {
+  const { data, error } = await query;
+  if (error) {
+    if (error.code === '23505') throw Error('That name is already in use. Choose another.');
+    if (['42P01', 'PGRST205'].includes(error.code ?? '')) throw Error('Community is awaiting setup on this Folio server.');
+    throw Error('Folio could not reach or update Community. Try again.');
+  }
+  return data;
+}
+
+export const community = {
+  profile: (id: string) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist').eq('user_id', id).maybeSingle<Reader>()),
+  createProfile: (id: string, handle: string) => result(supabase.from('reader_profiles').insert({ user_id: id, handle })),
+  shareReadlist: (id: string, shared: boolean) => result(supabase.from('reader_profiles').update({ share_readlist: shared }).eq('user_id', id).select('user_id').single()),
+  readers: (prefix: string, page: number) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist')
+    .like('handle', prefix.replace(/_/g, '\\_') + '%').order('handle').range(...range(page)).returns<Reader[]>()),
+  lists: (owner: string | null, page: number) => {
+    const q = supabase.from('reader_lists').select(listFields);
+    return result((owner ? q.eq('user_id', owner) : q).order('created_at', { ascending: false }).order('id').range(...range(page)).returns<ReadingList[]>());
+  },
+  createList: (id: string, owner: string, name: string) => result(supabase.from('reader_lists').upsert({ id, user_id: owner, name }, { ignoreDuplicates: true })),
+  deleteList: (id: string, owner: string) => result(supabase.from('reader_lists').delete().eq('id', id).eq('user_id', owner)),
+  listBooks: (id: string, page: number) => result(supabase.from('reader_list_books').select(bookFields).eq('list_id', id)
+    .order('created_at').order('book_key').range(...range(page)).returns<SharedBook[]>()),
+  addBook: (id: string, book: SharedBook) => result(supabase.from('reader_list_books').upsert({ list_id: id, ...book }, { ignoreDuplicates: true })),
+  removeBook: (id: string, key: string) => result(supabase.from('reader_list_books').delete().eq('list_id', id).eq('book_key', key)),
+  readlist: (owner: string, page: number) => result(supabase.from('reader_readlist').select(bookFields).eq('user_id', owner)
+    .order('created_at', { ascending: false }).order('book_key').range(...range(page)).returns<SharedBook[]>()),
+  saved: async (owner: string, key: string) => Boolean(await result(supabase.from('reader_readlist').select('book_key').eq('user_id', owner).eq('book_key', key).maybeSingle())),
+  save: (owner: string, book: SharedBook) => result(supabase.from('reader_readlist').upsert({ user_id: owner, ...book }, { ignoreDuplicates: true })),
+  unsave: (owner: string, key: string) => result(supabase.from('reader_readlist').delete().eq('user_id', owner).eq('book_key', key)),
+  reviews: (field: 'user_id' | 'book_key', value: string, page: number) => result(supabase.from('reader_reviews').select(reviewFields).eq(field, value)
+    .order('created_at', { ascending: false }).order('user_id').order('book_key').range(...range(page)).returns<Review[]>()),
+  myReview: (owner: string, key: string) => result(supabase.from('reader_reviews').select(reviewFields).eq('user_id', owner).eq('book_key', key).maybeSingle<Review>()),
+  publish: (owner: string, book: SharedBook, rating: number | null, body: string) => result(supabase.from('reader_reviews')
+    .upsert({ user_id: owner, ...book, rating, body }, { onConflict: 'user_id,book_key' })),
+  deleteReview: (owner: string, key: string) => result(supabase.from('reader_reviews').delete().eq('user_id', owner).eq('book_key', key)),
+  comments: (list: string, page: number) => result(supabase.from('reader_comments').select('id,user_id,body,reader_profiles!inner(handle)').eq('list_id', list)
+    .order('created_at').order('id').range(...range(page)).returns<Comment[]>()),
+  comment: (id: string, list: string, owner: string, body: string) => result(supabase.from('reader_comments')
+    .upsert({ id, list_id: list, user_id: owner, body }, { ignoreDuplicates: true })),
+  deleteComment: (id: string) => result(supabase.from('reader_comments').delete().eq('id', id)),
+};
