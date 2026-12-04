@@ -27,6 +27,7 @@ const TITLES: Record<TabType, string> = {
   reading: 'Reader View',
   notebook: 'Notebook',
   settings: 'Settings',
+  profile: 'Profile',
 };
 
 export const Header: React.FC<HeaderProps> = ({
@@ -89,10 +90,10 @@ export const Header: React.FC<HeaderProps> = ({
                 Book details
               </Text>
             </>
-          ) : activeTab === 'reading' ? (
+          ) : activeTab === 'reading' || activeTab === 'settings' ? (
             <Pressable
-              onPress={() => onTabChange('library')}
-              accessibilityLabel="Back to Library"
+              onPress={() => onTabChange(activeTab === 'settings' ? 'profile' : 'library')}
+              accessibilityLabel={activeTab === 'settings' ? 'Back to Profile' : 'Back to Library'}
               accessibilityRole="button"
               style={styles.backBtn}
             >
@@ -121,14 +122,15 @@ export const Header: React.FC<HeaderProps> = ({
 
         <View style={styles.right}>
           {!showBookDetails && activeTab === 'library' && communityEntry}
-          {!showBookDetails && activeTab !== 'reading' && (
+          {!showBookDetails && activeTab === 'profile' && <Pressable onPress={() => onTabChange('settings')} accessibilityRole="button" accessibilityLabel="Settings" style={styles.iconBtn}><Icon name="settings" size={22} color={palette.muted} /></Pressable>}
+          {!showBookDetails && (activeTab === 'library' || activeTab === 'notebook') && (
             <Pressable onPress={onOpenSearch} accessibilityRole="button" accessibilityLabel={activeTab === 'library' ? 'Search Library' : 'Search Archive'} style={styles.iconBtn}>
               <Icon name="search" size={22} color={palette.muted} />
             </Pressable>
           )}
 
           {!showBookDetails ? (
-            <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel="Reader Profile" style={styles.iconBtn}>
+            <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel={activeTab === 'profile' || activeTab === 'settings' ? 'Account and backup' : 'Reader Profile'} style={styles.iconBtn}>
               {userAvatar ? (
                 <Image source={{ uri: userAvatar }} style={[styles.avatar, { borderColor: palette.border }]} />
               ) : (

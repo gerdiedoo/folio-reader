@@ -62,7 +62,7 @@ def reveal_library_book(label):
         except AssertionError:node=None
         box=list(map(int,re.findall(r'\d+',node.get('bounds','')))) if node is not None else []
         tabs=[list(map(int,re.findall(r'\d+',item.get('bounds','')))) for item in nodes()
-              if item.get('content-desc') in ['Library','Reading','Notebook','Settings']]
+              if item.get('content-desc') in ['Library','Reading','Notebook','Profile']]
         tab_top=min((bounds[1] for bounds in tabs if len(bounds)==4 and bounds[1]>height*.5),default=None)
         point=exposed_book_point(box,width,height,tab_top) if len(box)==4 else None
         if point:
@@ -256,7 +256,7 @@ def tap_scrolled(label):
         box=lambda node:list(map(int,re.findall(r'\d+',node.get('bounds',''))))
         target=next((node for node in snapshot if label in [node.get('content-desc'),node.get('text')] and node.get('enabled')!='false'),None)
         bounds=box(target) if target is not None else []
-        tabs=[box(node) for node in snapshot if node.get('content-desc') in ['Library','Reading','Notebook','Settings']]
+        tabs=[box(node) for node in snapshot if node.get('content-desc') in ['Library','Reading','Notebook','Profile']]
         tab_top=min((b[1] for b in tabs if len(b)==4 and b[1]>height*.5),default=None)
         scrolls=[box(node) for node in snapshot if node.get('scrollable')=='true']
         scrolls=[b for b in scrolls if len(b)==4 and b[2]>b[0] and b[3]-b[1]>height*.15]
@@ -392,7 +392,7 @@ def reader_colors(theme, surface, selected, ink, muted):
     raise AssertionError('Reader chrome did not follow '+theme+': '+json.dumps(last))
 
 def set_theme(name):
-    tap('Settings');tap('Themes');tap(name+' page theme');tap_scrolled('Keep Changes')
+    tap('Profile');tap('Settings');tap('Themes');tap(name+' page theme');tap_scrolled('Keep Changes')
 
 def check_reader_themes():
     point=reveal_library_book('Folio device journey by Folio test fixture.')

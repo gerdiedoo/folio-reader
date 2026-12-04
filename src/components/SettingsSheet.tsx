@@ -28,7 +28,7 @@ interface SettingsSheetProps {
   bottomSpace?: number;
 }
 
-type SheetTab = 'font' | 'themes' | 'info' | 'sources';
+type SheetTab = 'font' | 'themes' | 'info' | 'sources' | 'library';
 
 const TOTAL_STEPS = 8;
 
@@ -110,12 +110,18 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     finally { pending.current = false; if (mounted.current) setSaving(false); }
   };
 
-  const reset = () => update({ ...INITIAL_SETTINGS });
+  const reset = () => {
+    const { showTodayReading, showContinueReading, ...readingDefaults } = INITIAL_SETTINGS;
+    if (activeTab === 'library') update({ showTodayReading, showContinueReading });
+    else if (isSheetOnly) update(readingDefaults);
+    else update(INITIAL_SETTINGS);
+  };
 
   const tabs: { id: SheetTab; label: string; icon: IconName }[] = [
     { id: 'font', label: 'Font & Layout', icon: 'menu_book' },
     { id: 'themes', label: 'Themes', icon: 'palette' },
     { id: 'info', label: 'Reading Info', icon: 'speed' },
+    ...(!isSheetOnly ? [{ id: 'library' as const, label: 'Library', icon: 'local_library' as const }] : []),
     ...(!isSheetOnly && sourceSettings ? [{ id: 'sources' as const, label: 'Book sources', icon: 'hub' }] : []),
   ];
 
@@ -467,6 +473,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </View>
           </View>
         )}
+
+        {activeTab === 'library' && <View style={styles.card}>
+          <Text style={styles.fieldLabel}>LIBRARY SECTIONS</Text>
+          {([['showTodayReading', 'Today’s reading'], ['showContinueReading', 'Continue reading']] as const).map(([key, label]) =>
+            <View key={key} style={styles.rowBetween}>
+              <Text style={[type.bodyMd, { color: colors.onSurface, flexShrink: 1 }]}>{label}</Text>
+              <Switch accessibilityLabel={label} disabled={locked} value={local[key] !== false}
+                trackColor={{ false: colors.secondaryFixedDim, true: colors.primary }} thumbColor={colors.onPrimaryContainer} onValueChange={value => update({ [key]: value })} />
+            </View>)}
+        </View>}
 
         {activeTab === 'sources' && sourceSettings && <EpubSourceSettings sources={sourceSettings} />}
 

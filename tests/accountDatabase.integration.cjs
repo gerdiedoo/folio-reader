@@ -201,6 +201,32 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         check('(select count(*)=0 from reader_comments)', 'Comment removal failed')));
       sql('set role anon; ' + denied('select * from reader_profiles') + ' reset role;');
     });
+    await t.test('reader profiles show chosen books and connections and restrict changes to their owner', () => {
+      const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612040004_reader_profiles.sql'), 'utf8');
+      sql(migration);
+      sql(role(A, `
+        insert into reader_follows values ('${A}','${B}') on conflict do nothing;
+        insert into reader_liked_books(user_id,book_key,title,author) values ('${A}','one','First book','Writer');
+        insert into reader_current_books values ('${A}','one','First book','Writer');
+        insert into reader_current_books values ('${A}','two','Second book','Writer')
+          on conflict(user_id) do update set title=excluded.title, book_key=excluded.book_key;
+      `));
+      sql(migration);
+      sql(role(B, `
+        ${check("(select count(*)=1 from reader_follows join reader_profiles on user_id=follower_id where handle='first_reader' and following_id='"+B+"')", 'Follower missing')}
+        ${check("(select count(*)=1 from reader_liked_books where title='First book')", 'Like missing')}
+        ${check("(select count(*)=1 from reader_current_books where title='Second book')", 'Reading status missing')}
+        ${denied("insert into reader_liked_books(user_id,book_key,title,author) values ('"+A+"','extra','Extra','')")}
+        ${denied("insert into reader_follows values ('"+A+"','"+B+"') on conflict do nothing")}
+        delete from reader_follows; delete from reader_current_books; delete from reader_liked_books;
+      `));
+      sql(role(A, `
+        ${check("(select count(*)=1 from reader_follows) and (select count(*)=1 from reader_current_books) and (select count(*)=1 from reader_liked_books)", 'Another reader cleared profile activity')}
+        delete from reader_follows; delete from reader_liked_books; delete from reader_current_books;
+      `));
+      sql(role(B, check("(select count(*)=0 from reader_follows) and (select count(*)=0 from reader_current_books) and (select count(*)=0 from reader_liked_books)", 'Cleared activity still visible')));
+      sql('set role anon;' + denied('select * from reader_follows') + denied('select * from reader_liked_books') + denied('select * from reader_current_books') + 'reset role;');
+    });
     await t.test('guests can read published ratings and review text without account access', () => {
       const guest = fs.readFileSync(path.join(root, 'supabase/migrations/202612040002_guest_reviews.sql'), 'utf8');
       sql(guest); sql(guest);

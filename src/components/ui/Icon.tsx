@@ -17,6 +17,7 @@ const MI: Record<string, MIName> = {
   menu_book: 'menu-book',
   book: 'book',
   tune: 'tune',
+  settings: 'settings',
   arrow_back: 'arrow-back',
   bookmark: 'bookmark',
   bookmark_border: 'bookmark-border',

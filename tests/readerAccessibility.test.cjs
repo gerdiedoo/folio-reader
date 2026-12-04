@@ -302,6 +302,10 @@ test('hidden bottom navigation cannot receive accessibility focus; visible tabs 
   const shown = h.render(BottomNav, { ...props, visible: true });
   assert.equal(shown.props.accessibilityElementsHidden, false);
   assert.equal(shown.props.importantForAccessibility, 'auto');
+  assert.equal(labelled(shown, 'Profile').accessibilityRole, 'tab');
+  assert.equal(elements(shown).some(node => node.props?.accessibilityLabel === 'Settings'), false);
+  const settings = h.render(BottomNav, { ...props, activeTab: 'settings' });
+  assert.equal(labelled(settings, 'Profile').accessibilityState.selected, true);
   assert.equal(labelled(shown, 'Reading').accessibilityRole, 'tab');
   assert.deepEqual(labelled(shown, 'Reading').accessibilityState, { selected: true });
   assert.deepEqual(labelled(shown, 'Library').accessibilityState, { selected: false });
@@ -2049,6 +2053,14 @@ test('Library Recent and Continue Reading use reading date and device text; Down
   labelled(root, 'Resume Brook by An Author').onPress(); assert.deepEqual(f.opened, ['Brook']);
   pressLibraryFilter(root, 'Downloaded'); root = f.render();
   assert.deepEqual(libraryRows(root).map(node => node.props.accessibilityLabel.split(' by ')[0]), ['Brook', 'Amber', 'Unread']);
+  assert.ok(labelled(root, 'Resume Brook by An Author'));
+  pressLibraryFilter(root, 'Want to Read'); root = f.render();
+  assert.ok(labelled(root, 'Resume Brook by An Author'));
+  f.props.showTodayReading = false; root = f.render();
+  assert.equal(elements(root).some(node => node.props?.testID === 'library-reading-summary'), false);
+  assert.ok(labelled(root, 'Resume Brook by An Author'));
+  f.props.showContinueReading = false; f.props.showTodayReading = true; root = f.render();
+  assert.ok(elements(root).some(node => node.props?.testID === 'library-reading-summary'));
   assert.equal(elements(root).some(node => node.props?.accessibilityLabel?.startsWith('Resume ')), false);
   labelled(root, 'List view').onPress(); root = f.render();
   assert.deepEqual(labelled(root, 'List view').accessibilityState, { selected: true });
@@ -3720,5 +3732,46 @@ test('publishing a notebook entry sends only the selected text and only after ch
     { list: 'list', entry: { entry_id: 'one', kind: 'highlight', body: 'Passage', book_title: 'A book' } },
     { list: 'list', entry: { entry_id: 'one', kind: 'note', body: 'Reflection', book_title: 'A book' } },
   ]);
+  h.unmount();
+});
+
+test('the Profile tab shows the guest reading shelf and notebook offline with Settings in its header', () => {
+  const h = harness({ moduleMocks: { '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' } } });
+  const { ReaderProfilePage } = h.load('../src/components/CommunitySheet.tsx');
+  let resumed, openedNotebook = false;
+  const shelf = { current: { id: 'one', title: 'My book', author: 'Writer' }, bookStatus: 'ready', noteStatus: 'ready',
+    notes: [{ note: 'A private note' }], bottomSpace: 80, resume: id => { resumed = id; }, openNotebook: () => { openedNotebook = true; } };
+  const host = h.render(ReaderProfilePage, { library: [], shelf, signIn() {}, close() {} });
+  const profile = h.render(host.type, host.props);
+  assert.ok(elements(profile).some(node => node.props?.label === 'Sign in to create your reader profile'));
+  const personal = elements(profile).find(node => node.type?.name === 'PersonalReading');
+  h.unmount();
+  const local = h.render(personal.type, personal.props);
+  labelled(local, 'Resume My book').onPress();
+  elements(local).find(node => node.type === 'Pressable' && renderedText(node).includes('My notebook')).props.onPress();
+  assert.equal(resumed, 'one'); assert.equal(openedNotebook, true);
+  assert.match(renderedText(local), /A private note/);
+  const { Header } = h.load('../src/components/Header.tsx');
+  let route;
+  h.unmount();
+  const header = h.render(Header, { activeTab: 'profile', onTabChange: tab => { route = tab; } });
+  labelled(header, 'Settings').onPress(); assert.equal(route, 'settings');
+  const settingsHeader = h.render(Header, { activeTab: 'settings', onTabChange: tab => { route = tab; } });
+  labelled(settingsHeader, 'Back to Profile').onPress(); assert.equal(route, 'profile');
+  h.unmount();
+});
+
+test('Library settings apply independent switches using Keep Changes', async () => {
+  const h = harness();
+  const { SettingsSheet } = h.load('../src/components/SettingsSheet.tsx');
+  const { INITIAL_SETTINGS } = h.load('../src/data/initialData.ts');
+  let changes;
+  const props = { settings: INITIAL_SETTINGS, onSave: async value => { changes = value; return true; }, onClose() {} };
+  const render = () => h.render(SettingsSheet, props);
+  labelled(render(), 'Library').onPress();
+  labelled(render(), 'Today’s reading').onValueChange(false);
+  assert.equal(labelled(render(), 'Continue reading').value, true);
+  await labelled(render(), 'Keep Changes').onPress();
+  assert.deepEqual(changes, { showTodayReading: false });
   h.unmount();
 });

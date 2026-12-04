@@ -17,7 +17,7 @@ const TABS: { id: TabType; label: string; icon: IconName }[] = [
   { id: 'library', label: 'Library', icon: 'local_library' },
   { id: 'reading', label: 'Reading', icon: 'menu_book' },
   { id: 'notebook', label: 'Notebook', icon: 'ink_pen' },
-  { id: 'settings', label: 'Settings', icon: 'tune' },
+  { id: 'profile', label: 'Profile', icon: 'account_circle' },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, visible = true }) => {
@@ -46,7 +46,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, vi
     >
       <View style={[styles.nav, { backgroundColor: palette.surface, borderColor: palette.border }]}>
         {TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
+          const isActive = activeTab === tab.id || (activeTab === 'settings' && tab.id === 'profile');
           return (
             <Pressable
               key={tab.id}

@@ -30,7 +30,8 @@ import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
-import { CommunityEntry, BookRatingEntry, NotebookListEntry } from './src/components/CommunitySheet';
+import { CommunityEntry, BookRatingEntry, NotebookListEntry, ReaderProfilePage } from './src/components/CommunitySheet';
+import { continueReadingBook } from './src/lib/libraryBrowser';
 import { sharedBook } from './src/lib/communityBooks';
 import { ProfileModal } from './src/components/ProfileModal';
 import { JumpTarget, ReaderView } from './src/components/ReaderView';
@@ -196,9 +197,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
 
   useEffect(() => {
-    if (activeTab !== 'reading') return;
+    if (activeTab !== 'reading' && activeTab !== 'settings') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setActiveTab('library');
+      setActiveTab(activeTab === 'settings' ? 'profile' : 'library');
       return true;
     });
     return () => subscription.remove();
@@ -892,7 +893,10 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         activeTab={activeTab}
         onTabChange={tab => { if (tab !== 'reading') { navigationGeneration.current++; setOpeningBookId(null); } setActiveTab(tab); }}
         onOpenSearch={() => activeTab === 'library' ? setLibrarySearchRequest(value => value + 1) : setIsSearchOpen(true)}
-        onOpenProfile={() => setIsProfileOpen(true)}
+        onOpenProfile={() => {
+          if (activeTab === 'profile' || activeTab === 'settings') setIsProfileOpen(true);
+          else { navigationGeneration.current++; setOpeningBookId(null); setActiveTab('profile'); }
+        }}
         visible={isNavVisible && !isImmersiveMode}
         userAvatar={user?.avatarUrl}
         showBookDetails={activeTab === 'library' && bookDetailsId !== null}
@@ -903,6 +907,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         <View style={{ flex: activeTab === 'library' ? 1 : 0, display: activeTab === 'library' ? 'flex' : 'none' }} accessibilityElementsHidden={activeTab !== 'library'} importantForAccessibility={activeTab === 'library' ? 'auto' : 'no-hide-descendants'}>
           <LibraryView
             visible={activeTab === 'library'}
+            showTodayReading={settings.showTodayReading}
+            showContinueReading={settings.showContinueReading}
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
@@ -1005,6 +1011,13 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
           />
         )}
 
+        {activeTab === 'profile' && <ReaderProfilePage library={books} userId={user?.id} signIn={handleGoogleSignIn}
+          close={() => setActiveTab('library')} shelf={{
+            current: continueReadingBook(books, new Set(availableBookIds)),
+            bookStatus: libraryStatus, noteStatus: highlightArchive.status,
+            notes: highlights.filter(entry => entry.note?.trim()), openNotebook: () => setActiveTab('notebook'),
+            resume: handleOpenBook, bottomSpace, resolveBook: resolveCommunityBook,
+          }} />}
         {activeTab === 'settings' && (
           <SettingsSheet sourceSettings={epubSources}
             settings={settings}
@@ -1013,7 +1026,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             saveNotice={readerSettings.notice}
             saveBusy={readerSettings.busy}
             onRetry={readerSettings.retry}
-            onClose={() => setActiveTab('settings')}
+            onClose={() => setActiveTab('profile')}
             bottomSpace={bottomSpace}
           />
         )}
@@ -1127,7 +1140,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         <BottomNav
           activeTab={activeTab}
           onTabChange={tab => { if (tab !== 'reading') { navigationGeneration.current++; setOpeningBookId(null); } setActiveTab(tab); }}
-          visible={activeTab !== 'reading' && !bookDetailsId && isNavVisible && !isImmersiveMode}
+          visible={activeTab !== 'reading' && !(activeTab === 'library' && bookDetailsId) && isNavVisible && !isImmersiveMode}
         />
       )}
       <Toast message={toastMessage} bottom={bottomSpace - 8 + 12} />

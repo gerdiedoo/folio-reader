@@ -6,6 +6,9 @@ export interface ReadingList { id: string; user_id: string; name: string; reader
 export interface PublicReview extends SharedBook { handle: string; rating: number | null; body: string }
 export interface Review extends SharedBook { user_id: string; rating: number | null; body: string; reader_profiles: { handle: string } }
 export interface ListPassage { entry_id: string; kind: 'highlight' | 'note'; book_title: string; body: string }
+export type ConnectionKind = 'followers' | 'following';
+interface ReaderLink { reader: { user_id: string; handle: string } }
+interface ProfileNote extends ListPassage { list_id: string; reader_lists: { id: string; name: string; user_id: string } }
 export interface Comment { id: string; user_id: string; body: string; reader_profiles: { handle: string } }
 export const PAGE_SIZE = 20;
 const range = (page: number): [number, number] => [page * PAGE_SIZE, (page + 1) * PAGE_SIZE];
@@ -27,6 +30,32 @@ export const community = {
   profile: (id: string) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist').eq('user_id', id).maybeSingle<Reader>()),
   createProfile: (id: string, handle: string) => result(supabase.from('reader_profiles').insert({ user_id: id, handle })),
   shareReadlist: (id: string, shared: boolean) => result(supabase.from('reader_profiles').update({ share_readlist: shared }).eq('user_id', id).select('user_id').single()),
+  connectionCount: async (owner: string, kind: ConnectionKind) => {
+    const field = kind === 'followers' ? 'following_id' : 'follower_id';
+    const { count, error } = await supabase.from('reader_follows').select('*', { head: true, count: 'exact' }).eq(field, owner);
+    if (error || count === null) throw Error('Reader connections are unavailable.');
+    return count;
+  },
+  connections: (owner: string, kind: ConnectionKind, page: number) => {
+    const [ownerField, peerField] = kind === 'followers' ? ['following_id','follower_id'] : ['follower_id','following_id'];
+    return result(supabase.from('reader_follows').select('reader:reader_profiles!reader_follows_' + peerField + '_fkey(user_id,handle)')
+      .eq(ownerField, owner).order(peerField).range(...range(page)).returns<ReaderLink[]>());
+  },
+  follows: async (me: string, owner: string) => !!await result(supabase.from('reader_follows').select('following_id').eq('follower_id', me).eq('following_id', owner).maybeSingle()),
+  follow: (me: string, owner: string) => result(supabase.from('reader_follows').upsert({ follower_id: me, following_id: owner }, { ignoreDuplicates: true })),
+  unfollow: (me: string, owner: string) => result(supabase.from('reader_follows').delete().eq('follower_id', me).eq('following_id', owner)),
+  liked: async (me: string, key: string) => !!await result(supabase.from('reader_liked_books').select('book_key').eq('user_id', me).eq('book_key', key).maybeSingle()),
+  like: (me: string, book: SharedBook) => result(supabase.from('reader_liked_books').upsert({ user_id: me, ...book }, { ignoreDuplicates: true })),
+  unlike: (me: string, key: string) => result(supabase.from('reader_liked_books').delete().eq('user_id', me).eq('book_key', key)),
+  likedBooks: (owner: string, page: number) => result(supabase.from('reader_liked_books').select(bookFields).eq('user_id', owner)
+    .order('created_at', { ascending: false }).order('book_key').range(...range(page)).returns<SharedBook[]>()),
+  currentBook: (owner: string) => result(supabase.from('reader_current_books').select(bookFields).eq('user_id', owner).maybeSingle<SharedBook>()),
+  shareCurrent: (me: string, book: SharedBook) => result(supabase.from('reader_current_books').upsert({ user_id: me, ...book })),
+  clearCurrent: (me: string) => result(supabase.from('reader_current_books').delete().eq('user_id', me)),
+  profileNotes: (owner: string, page: number) => result(supabase.from('reader_list_passages')
+    .select('list_id,entry_id,kind,book_title,body,reader_lists!inner(id,name,user_id)')
+    .eq('reader_lists.user_id', owner).eq('kind', 'note').order('created_at', { ascending: false }).order('list_id').order('entry_id')
+    .range(...range(page)).returns<ProfileNote[]>()),
   readers: (prefix: string, page: number) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist')
     .like('handle', prefix.replace(/_/g, '\\_') + '%').order('handle').range(...range(page)).returns<Reader[]>()),
   lists: (owner: string | null, page: number) => {

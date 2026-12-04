@@ -47,6 +47,8 @@ interface LibraryViewProps {
   renderCommunity?: (book: Book | CatalogBook) => React.ReactNode;
   sourceSettings?: EpubSourceControls;
   visible?: boolean;
+  showTodayReading?: boolean;
+  showContinueReading?: boolean;
   searchRequest?: number;
   onSearchRequestHandled?: () => void;
   storage: LocalStore;
@@ -112,7 +114,7 @@ function formatLastRead(value: string): string {
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
-  visible: isVisible = true,
+  visible: isVisible = true, showTodayReading = true, showContinueReading = true,
   searchRequest = 0,
   onSearchRequestHandled,
   storage, sourceSettings, renderCommunity,
@@ -690,7 +692,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </Text>
         </View>
       )}
-      {!searching && !selecting && <><View testID="library-reading-summary" style={[styles.goalCard, summaryStacked && styles.goalCardStacked]}>
+      {!searching && !selecting && <>{showTodayReading && <View testID="library-reading-summary" style={[styles.goalCard, summaryStacked && styles.goalCardStacked]}>
         <View style={[styles.readingToday, summaryStacked && styles.readingTodayStacked]}>
           <View style={styles.readingTimeIcon}><Icon name="schedule" size={20} color={colors.primary} /></View>
           <View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.goalTitle}>Today’s reading</Text><Text style={styles.goalSub}>{readingTimeLabel} read today</Text></View>
@@ -705,10 +707,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <Text style={styles.statLabel}>Finished</Text>
           </View>
         </View>
-      </View>
+      </View>}
 
       {/* Continue reading */}
-      {libraryStatus === 'ready' && !filtered && (featured ? (
+      {libraryStatus === 'ready' && showContinueReading && (featured ? (
         <View>
 
           <Pressable onPress={() => onOpenBook(featured.id)} accessibilityRole="button" accessibilityLabel={`Resume ${featured.title} by ${featured.author}`} style={styles.featured}>
@@ -736,7 +738,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </View>
           </Pressable>
         </View>
-      ) : (
+      ) : !filtered && (
         <View style={styles.emptyCard}>
           <Icon name="local_library" size={36} color={colors.secondaryFixedDim} />
           <Text accessibilityRole="header" style={styles.emptyTitle}>{books.length || recoveryBooks.length ? 'Choose your next read' : 'Your library is empty'}</Text>
