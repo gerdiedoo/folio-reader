@@ -83,3 +83,20 @@ Verification exercises simulated service timeouts, malformed bodies, rate
 limits, cancellation, cache migration and feed pagination. Live Open Library
 access is blocked by this Cloud environment's network policy; a successful
 bundle or emulator control check does not establish live catalog availability.
+
+
+### Independent source browsing (development)
+
+If Open Library cannot be reached, the error screen offers up to two enabled
+EPUB sources directly, preserving the current search and language. Disabled or
+unreadable source preferences never produce a shortcut; English-only sources
+are not suggested for another language, and Google Books needs a saved key.
+These are explicit source changes, not replacement Open Library results.
+
+Provider catalog data, details and verified EPUB links remain usable without
+Open Library. An Open Library failure pauses optional cover/work matching for
+one minute; subsequent provider pages use typography covers immediately. On
+an unchecked connection, optional matching has one six-second attempt. After
+the pause, matching can recover normally. Cancellations do not mark the service
+unavailable. This does not restore access to Open Library itself or establish
+that another provider is reachable on the reader's network.

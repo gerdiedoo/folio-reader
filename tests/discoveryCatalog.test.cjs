@@ -10,7 +10,7 @@ const doc = (id = 1, patch = {}) => ({ key: `/works/OL${id}W`, title: 'Frankenst
 const metadata = docs => ({ numFound: docs.length, docs });
 const work = patch => ({ ...parseDiscoveryPage(metadata([doc()])).books[0], ...patch });
 const edition = (source = 'gutenberg', patch = {}) => ({ id: `${source}-1`, source, title: 'Frankenstein', author: 'Mary Shelley', coverUrl: 'https://provider.example/cover.jpg', epubUrl: '', downloads: 0, subjects: [], ...patch });
-function fixture(overrides = {}) {
+function fixture(overrides = {}, clock) {
  const events = [];
  const deps = {
   metadata: async (url, signal) => { events.push(['metadata',url,signal]); return new URL(url).pathname.startsWith('/trending/') ? {works:[doc()]} : metadata([doc()]); },
@@ -18,7 +18,7 @@ function fixture(overrides = {}) {
   details: async (book, signal) => { events.push(['details',book,signal]); return book; },
   links: async (book, signal) => { events.push(['links',book,signal]); return ['https://provider.example/book.epub']; }, ...overrides,
  };
- return { events, deps, ...createDiscoveryCatalog(deps) };
+ return { events, deps, ...createDiscoveryCatalog(deps, clock) };
 }
 test('catalog search contains contemporary metadata-only works without requiring public scans or an EPUB', async () => {
  const f = fixture({ metadata: async () => ({ docs: [doc(1,{title:'A contemporary book',first_publish_year:2024,ebook_access:'no_ebook',ia:[]})], numFound:1000000 }) });
@@ -60,7 +60,7 @@ test('unmatched and failed Open Library enrichment keeps usable source titles wi
  for(const failure of [false,true]) {
   const f=fixture({metadata:async()=>{if(failure)throw new CatalogError('network');return metadata([doc(1,{author_name:['A different author']})]);}});
   const page=await f.search({source:'standard'}); assert.equal(page.books[0].id,'standard-1'); assert.equal(page.books[0].coverUrl,''); assert.equal(page.books[0].catalogKind,'work');
-  assert.equal(page.books[0].epubEditions.length,1); if(failure)assert.match(page.notice,/metadata could not be loaded/);
+  assert.equal(page.books[0].epubEditions.length,1); if(failure)assert.match(page.notice,/Open Library is unavailable/);
  }
 });
 test('a metadata-only book opens its description without searching or requiring an EPUB', async () => {
@@ -248,4 +248,26 @@ test('search and subject are combined in the real API query with the requested l
  const url=new URL(discoverySearchUrl('Harry Potter','science fiction',1,'most-popular','en'));
  assert.equal(url.searchParams.get('q'),'(harry potter) AND subject:"science fiction"');assert.equal(url.searchParams.get('language'),'eng');assert.equal(url.searchParams.get('sort'),'readinglog');
  assert.equal(new URL(discoverySearchUrl('','Poetry',1)).searchParams.get('q'),'subject:"poetry"');
+});
+
+
+test('an Open Library outage cannot delay source-only browsing, details or EPUB verification',async()=>{
+ let now=1000,requests=0,healthy=false;const f=fixture({metadata:async()=>{requests++;if(!healthy)throw new CatalogError('timeout');return metadata([doc()]);}},()=>now);
+ await assert.rejects(f.search({query:'Frankenstein'}),{kind:'timeout'});assert.equal(requests,1);
+ const page=await f.search({source:'standard',query:'Frankenstein'});assert.equal(requests,1);assert.equal(page.books[0].id,'standard-1');assert.equal(page.books[0].coverUrl,'');assert.match(page.notice,/Browsing this source directly/);
+ assert.equal((await f.details(page.books[0])).title,'Frankenstein');assert.equal((await f.checkSource(page.books[0],'standard')).state,'available');assert.equal(requests,1);
+ await f.search({source:'standard',page:2});assert.equal(requests,1);
+ now+=60001;healthy=true;const recovered=await f.search({source:'standard'});assert.equal(requests,2);assert.equal(recovered.books[0].id,'openlibrary-OL1W');assert.match(recovered.books[0].coverUrl,/covers.openlibrary/);
+});
+test('optional source cover matching has a shorter deadline and one attempt; cancellation does not start an outage cooldown',async()=>{
+ let options,release;const ctrl=new AbortController();let calls=0;
+ const f=fixture({metadata:async(_url,_signal,opts)=>{calls++;options=opts;if(calls===1)return new Promise(resolve=>{release=resolve;});return metadata([doc()]);}});
+ const pending=f.search({source:'standard'},ctrl.signal);await flush();assert.deepEqual(options,{timeoutMs:6000,attempts:1});ctrl.abort();release(metadata([doc()]));await assert.rejects(pending,{name:'AbortError'});
+ await f.search({source:'standard'});assert.equal(calls,2);
+});
+
+
+test('one missing work is not treated as an Open Library outage for unrelated source covers',async()=>{
+ let calls=0;const f=fixture({metadata:async url=>{calls++;if(new URL(url).pathname.startsWith('/works/'))throw new CatalogError('unavailable',404);return metadata([doc()]);}});
+ await assert.rejects(f.details(work()),{kind:'unavailable'});const page=await f.search({source:'standard'});assert.equal(calls,2);assert.match(page.books[0].coverUrl,/covers.openlibrary/);
 });

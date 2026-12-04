@@ -21,8 +21,24 @@ interface Dependencies {
   metadata?: (url: string, signal?: AbortSignal, options?: OpenLibraryRequestOptions) => Promise<unknown>;
 }
 
-export function createDiscoveryCatalog(deps: Dependencies) {
-  const metadata = deps.metadata ?? requestOpenLibrary;
+const metadataOutage = (error: unknown) => !(error instanceof Error && error.name === 'AbortError') &&
+  (!(error instanceof CatalogError) || ['timeout', 'network', 'rate', 'invalid'].includes(error.kind) ||
+    error.kind === 'service' && (error.status ?? 0) >= 500);
+
+export function createDiscoveryCatalog(deps: Dependencies, clock = Date.now) {
+  const requestMetadata = deps.metadata ?? requestOpenLibrary;
+  let metadataUnavailableUntil = 0;
+  const metadata = async (url: string, signal?: AbortSignal, options?: OpenLibraryRequestOptions) => {
+    try {
+      const value = await requestMetadata(url, signal, options);
+      if (signal?.aborted) throw catalogCancelled();
+      metadataUnavailableUntil = 0;
+      return value;
+    } catch (error) {
+      if (!signal?.aborted && metadataOutage(error)) metadataUnavailableUntil = clock() + 60000;
+      throw error;
+    }
+  };
   return {
     async search(opts: { source?: DiscoveryFilter; query?: string; topic?: string; page?: number; sort?: DiscoverySort; language?: string; trendingPeriod?: 'now' | 'daily'; googleBooksKey?: string | null; cache?: DiscoveryPageCache; onCached?: (page: CatalogPage) => void }, signal?: AbortSignal): Promise<CatalogPage> {
       if (signal?.aborted) throw catalogCancelled();
@@ -63,6 +79,7 @@ export function createDiscoveryCatalog(deps: Dependencies) {
           return result;
         } catch (error) {
           if (signal?.aborted) throw catalogCancelled();
+          if (metadataOutage(error)) metadataUnavailableUntil = clock() + 60000;
           if (saved) return { ...saved.page, noticeKind: 'recovery', notice: `Open Library could not refresh these results. Showing saved books from ${new Date(saved.savedAt).toLocaleDateString()}. Retry to check for updates.` };
           throw error;
         }
@@ -70,12 +87,13 @@ export function createDiscoveryCatalog(deps: Dependencies) {
       const provider = await deps.search({ ...opts, sort: opts.sort === 'most-popular' ? 'popular' : opts.sort, language, source: opts.source, page }, signal);
       if (signal?.aborted) throw catalogCancelled();
       const matches: CatalogBook[] = [];
-      let metadataFailed = false;
+      const skipMetadata = clock() < metadataUnavailableUntil;
+      let metadataFailed = skipMetadata;
       // Batch metadata matching instead of one Open Library request per thumbnail.
-      for (let index = 0; index < provider.books.length; index += 8) {
+      for (let index = 0; !skipMetadata && index < provider.books.length; index += 8) {
         if (signal?.aborted) throw catalogCancelled();
-        try { matches.push(...parseDiscoveryPage(await metadata(discoveryMatchUrl(provider.books.slice(index, index + 8)), signal)).books); }
-        catch { if (signal?.aborted) throw catalogCancelled(); metadataFailed = true; break; }
+        try { matches.push(...parseDiscoveryPage(await metadata(discoveryMatchUrl(provider.books.slice(index, index + 8)), signal, { timeoutMs: 6000, attempts: 1 })).books); }
+        catch (error) { if (signal?.aborted) throw catalogCancelled(); if (metadataOutage(error)) metadataUnavailableUntil = clock() + 60000; metadataFailed = true; break; }
       }
       const books = provider.books.map(edition => {
         const work = matches.find(book => matchingDiscoveryWork(book, edition));
@@ -83,7 +101,7 @@ export function createDiscoveryCatalog(deps: Dependencies) {
       });
       return { ...provider, books: mergeDiscoveryBooks([], books), total: null,
         noticeKind: metadataFailed || provider.notice && provider.noticeKind !== 'info' ? 'recovery' : 'info',
-        notice: [provider.notice, metadataFailed ? 'Open Library metadata could not be loaded. Source titles use typography covers.' : '', 'Books listed by this EPUB source. Availability is checked in book details.'].filter(Boolean).join(' ') };
+        notice: [provider.notice, metadataFailed ? 'Open Library is unavailable. Browsing this source directly with typography covers.' : '', 'Books listed by this EPUB source. Availability is checked in book details.'].filter(Boolean).join(' ') };
     },
     async details(book: CatalogBook, signal?: AbortSignal, access: CatalogAccess = {}): Promise<CatalogBook> {
       if (signal?.aborted) throw catalogCancelled();
