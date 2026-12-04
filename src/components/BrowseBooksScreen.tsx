@@ -3,7 +3,7 @@ import { ALL_EPUB_SOURCES, sourceEnabled, type EpubSourceControls } from '../lib
 import { checkedBooks } from '../lib/checkedEditions';
 import type { DownloadControls } from './DownloadQueue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { FlatList, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppPalette, useAppTheme } from '../AppTheme';
 import { useReducedMotion } from '../MotionPreferences';
@@ -27,7 +27,7 @@ import { Book, BookContentPage } from '../types';
 import { BookCover } from './BookCover';
 import { BookDescription } from './BookDescription';
 import { Icon } from './ui/Icon';
-import { renderShelfChip, renderShelfViewOptions, shelfStyles } from './ui/ShelfControls';
+import { renderShelfChip, shelfStyles } from './ui/ShelfControls';
 import { ProgressBar } from './ui/ProgressBar';
 import { GoogleBooksSetup } from './GoogleBooksSetup';
 import { googleBooksKeyStore } from '../lib/googleBooksKeyNative';
@@ -184,7 +184,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const palette = useAppTheme();
   const styles = useMemo(() => createStyles(palette), [palette]);
   const insets = useSafeAreaInsets();
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const layout = bookShelfLayout(width, fontScale, gridColumns);
   const columns = viewMode === 'grid' ? layout.columns : 1;
   const cardWidth = layout.cardWidth;
@@ -218,7 +218,19 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const [topicId, setTopicId] = useState('popular');
   const [sortBy, setSortBy] = useState<BrowseSort>('popularity');
   const [language, setLanguage] = useState('en');
-  const [choiceMenu, setChoiceMenu] = useState<'subject' | 'sort' | 'language' | null>(null);
+  const [filterDraft, setFilterDraft] = useState<{
+    topicId: string; sortBy: BrowseSort; language: string; viewMode: BrowseViewMode; gridColumns: ShelfColumns;
+  } | null>(null);
+  const openFilters = () => {
+    Keyboard.dismiss();
+    setFilterDraft({ topicId, sortBy, language, viewMode, gridColumns });
+  };
+  const applyFilters = () => {
+    if (!filterDraft) return;
+    setTopicId(filterDraft.topicId); setSortBy(filterDraft.sortBy); setLanguage(filterDraft.language);
+    onGridColumnsChange(filterDraft.gridColumns); onViewModeChange(filterDraft.viewMode);
+    setFilterDraft(null);
+  };
   const discoveryCache = useMemo(() => createDiscoveryPageCache(storage), [storage]);
   const [items, setItems] = useState<CatalogBook[]>([]);
   const [page, setPage] = useState(1);
@@ -282,8 +294,8 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   }, []);
   const [duplicateBook, setDuplicateBook] = useState<{ existing: Book; catalog: CatalogBook } | null>(null);
 
-  // searching ignores the topic chip (the two filters together would be confusing)
-  const effectiveTopic = query ? '' : TOPICS.find((t) => t.id === topicId)?.topic ?? '';
+  // Search and subject are independent filters in the same sheet.
+  const effectiveTopic = TOPICS.find((t) => t.id === topicId)?.topic ?? '';
   const catalogSort: DiscoverySort = sortBy === 'releaseDate' ? 'descending' : sortBy === 'mostPopular' ? 'most-popular' : 'popular';
   const sortedItems = useMemo(() => {
     if (sortBy === 'popularity' || sortBy === 'mostPopular' || sortBy === 'releaseDate') return items;
@@ -545,8 +557,10 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const newestSources = ['all', 'gutenberg', 'standard', 'archive', 'google'];
   const sortOptions = SORT_OPTIONS.filter(option => (option.id !== 'releaseDate' || newestSources.includes(source)) && (option.id !== 'mostPopular' || source === 'all' && !checkedOnly)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: checkedOnly ? 'Recently checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending now' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
   const currentSortLabel = sortOptions.find(option => option.id === sortBy)?.label ?? 'Relevance';
-  const shortSortLabel = sortBy === 'mostPopular' ? 'Popular' : sortBy === 'releaseDate' ? 'Newest' : sortBy === 'popularity' ? checkedOnly ? 'Checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Browse' : 'Trending' : ['gutenberg', 'standard', 'archive'].includes(source) ? 'Popular' : 'Default' : currentSortLabel;
-  const currentSubjectLabel = query || topicId === 'popular' ? 'All subjects' : topicLabel;
+  const currentSubjectLabel = topicId === 'popular' ? 'All subjects' : topicLabel;
+  const layoutLabel = viewMode === 'list' ? 'List' : `${columns} columns`;
+  const filterSummary = `${currentSubjectLabel} · ${languageLabel(language)}`;
+  const filtersChanged = topicId !== 'popular' || sortBy !== 'popularity' || language !== 'en';
   const browserHeader = <View style={styles.browserControls}>
     <View>
       <ScrollView horizontal accessibilityLabel="EPUB source filters" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
@@ -560,39 +574,27 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       </Pressable>}
 
     </View>
-    <View style={[styles.controlRow, fontScale > 1.25 && styles.controlRowLarge]}>
-      <Pressable onPress={() => setChoiceMenu('subject')} accessibilityRole="button" accessibilityLabel="Choose book subjects" accessibilityValue={{ text: currentSubjectLabel }} accessibilityState={{ expanded: choiceMenu === 'subject' }} style={[styles.menuTarget, fontScale > 1.25 && styles.menuTargetLarge]}>
-        <View pointerEvents="none" style={styles.menuFace}><Text numberOfLines={1} style={styles.menuText}>{currentSubjectLabel}</Text><Icon name="expand_more" size={16} color={palette.muted} /></View>
-      </Pressable>
-      <Pressable onPress={() => setChoiceMenu('language')} accessibilityRole="button" accessibilityLabel="Choose book language" accessibilityValue={{ text: languageLabel(language) }} accessibilityState={{ expanded: choiceMenu === 'language' }} style={[styles.menuTarget, fontScale > 1.25 && styles.menuTargetLarge]}>
-        <View pointerEvents="none" style={styles.menuFace}><Text numberOfLines={1} style={styles.menuText}>{language === 'any' ? 'Any language' : languageLabel(language)}</Text><Icon name="expand_more" size={16} color={palette.muted} /></View>
-      </Pressable>
-      <Pressable onPress={() => setChoiceMenu('sort')} accessibilityRole="button" accessibilityLabel="Sort books" accessibilityValue={{ text: currentSortLabel }} accessibilityState={{ expanded: choiceMenu === 'sort' }} style={[styles.menuTarget, fontScale > 1.25 && styles.menuTargetLarge]}>
-        <View pointerEvents="none" style={styles.menuFace}><Icon name="sort" size={15} color={palette.primary} /><Text numberOfLines={1} style={styles.menuText}>{shortSortLabel}</Text></View>
-      </Pressable>
-      {renderShelfViewOptions(palette, viewMode, gridColumns, onViewModeChange, onGridColumnsChange)}
-    </View>
     {viewMode === 'grid' && columns !== gridColumns && <Text style={styles.sortNote}>Using {columns} {columns === 1 ? 'column' : 'columns'} to keep this layout readable.</Text>}
-    {sortBy === 'mostPopular' && <Text style={styles.sortNote}>Ranked by Open Library reading-list activity.</Text>}
-    {(sortBy === 'title' || sortBy === 'author') && <Text style={styles.sortNote}>Sorting the loaded books.</Text>}
-    {sortBy === 'releaseDate' && source === 'gutenberg' ? (
-      <Text style={styles.sortNote}>Approximate order of addition, based on Gutenberg ID.</Text>
-    ) : null}
-
     {notice && <View style={[styles.notice, { marginHorizontal: 0 }]}>
       <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{notice}</Text>
       {noticeKind !== 'info' && <Pressable accessibilityRole="button" accessibilityLabel="Retry live catalog" onPress={() => setReloadNonce(value => value + 1)} style={styles.smallAction}><Text style={styles.sortActive}>Retry live catalog</Text></Pressable>}
     </View>}
     <View style={styles.countRow}>
-      {!loading && !error && items.length > 0 ? (
-        <Text style={styles.count}>
-          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : sortBy === 'mostPopular' ? 'Most popular books' : collection === 'trending' ? 'Trending books' : topicId === 'popular' ? 'All subjects' : topicLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
-        </Text>
-      ) : <View style={{ flex: 1 }} />}
+      <View style={{ flex: 1, gap: 2 }}>
+        {!loading && !error && items.length > 0 && <Text style={styles.count}>
+          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' && sortBy === 'popularity' ? 'Trending' : currentSortLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
+        </Text>}
+        <Text style={styles.filterSummary}>{filterSummary}</Text>
+      </View>
+      <View style={styles.layoutSummary}>
+        <Icon name={viewMode === 'list' ? 'view_list' : 'view_module'} size={16} color={palette.muted} />
+        <Text style={styles.filterSummary}>{layoutLabel}</Text>
+      </View>
     </View>
   </View>;
 
-  const searchBar = <View style={styles.searchBox}>
+  const searchBar = <View style={styles.searchRow}>
+    <View style={styles.searchBox}>
       <Icon name="search" size={20} color={palette.muted} />
       <TextInput
         value={queryInput}
@@ -607,26 +609,26 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         autoCorrect={false}
         autoCapitalize="none"
       />
-      {queryInput ? (
-        <Pressable
-          onPress={() => {
-            setQueryInput('');
-            setQuery('');
-          }}
-          accessibilityRole="button" accessibilityLabel="Clear book search" style={styles.smallAction}
-        >
-          <Icon name="close" size={18} color={palette.muted} />
-        </Pressable>
-      ) : null}
-    </View>;
+      {queryInput ? <Pressable onPress={() => { setQueryInput(''); setQuery(''); }}
+        accessibilityRole="button" accessibilityLabel="Clear book search" style={styles.smallAction}>
+        <Icon name="close" size={18} color={palette.muted} />
+      </Pressable> : null}
+    </View>
+    <Pressable onPress={openFilters} accessibilityRole="button" accessibilityLabel="Open book filters"
+      accessibilityState={{ expanded: Boolean(filterDraft) }}
+      accessibilityValue={{ text: `${currentSortLabel} · ${filterSummary} · ${layoutLabel}` }} style={styles.filterButton}>
+      <Icon name="tune" size={22} color={palette.primary} />
+      {filtersChanged && <View pointerEvents="none" style={styles.filterDot} />}
+    </Pressable>
+  </View>;
 
   return (
     <Modal
       visible
       animationType={reducedMotion ? 'none' : 'slide'}
       onRequestClose={() => {
-        if (choiceMenu) {
-          setChoiceMenu(null);
+        if (filterDraft) {
+          setFilterDraft(null);
         } else if (duplicateBook) {
           setDuplicateBook(null);
           pendingGet.current = false;
@@ -738,18 +740,51 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           {detailBook.downloads > 0 && <Text style={styles.rowMeta}>{detailBook.downloads.toLocaleString()} downloads from this source</Text>}
         </ScrollView>}
         </View>
-        {choiceMenu && <ModalShell onClose={() => setChoiceMenu(null)} align="bottom" cardStyle={{ height: Math.min(height * 0.75, 96 + (choiceMenu === 'subject' ? TOPICS.length : choiceMenu === 'language' ? BROWSE_LANGUAGES.length : sortOptions.length) * 56 * fontScale) }}>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.choiceBody}>
-            <View style={styles.choiceHeading}><Text accessibilityRole="header" style={styles.detailsSectionTitle}>{choiceMenu === 'subject' ? 'Book subjects' : choiceMenu === 'language' ? 'Book language' : 'Sort books'}</Text><Pressable onPress={() => setChoiceMenu(null)} accessibilityRole="button" accessibilityLabel="Close book filters" style={styles.smallAction}><Icon name="close" size={20} color={palette.onSurface} /></Pressable></View>
-            {choiceMenu === 'language' && <Text style={styles.sortNote}>Books may have several translations. Check the EPUB language in details. Any language also includes unlabelled books.</Text>}
-            {choiceMenu === 'subject' ? TOPICS.map(topic => <Pressable key={topic.id} onPress={() => { setQueryInput(''); setQuery(''); setTopicId(topic.id); setChoiceMenu(null); }} accessibilityRole="button" accessibilityLabel={topic.id === 'popular' ? 'All subjects' : topic.label} accessibilityState={{ selected: !query && topicId === topic.id }} style={styles.choiceOption}>
-              <Text style={styles.choiceText}>{topic.id === 'popular' ? 'All subjects' : topic.label}</Text>{!query && topicId === topic.id && <Icon name="check" size={18} color={palette.primary} />}
-            </Pressable>) : choiceMenu === 'language' ? BROWSE_LANGUAGES.map(option => <Pressable key={option.id} onPress={() => { setLanguage(option.id); setChoiceMenu(null); }} accessibilityRole="button" accessibilityLabel={`Book language: ${option.label}`} accessibilityState={{ selected: language === option.id }} style={styles.choiceOption}>
-              <Text style={styles.choiceText}>{option.label}</Text>{language === option.id && <Icon name="check" size={18} color={palette.primary} />}
-            </Pressable>) : sortOptions.map(option => <Pressable key={option.id} onPress={() => { setSortBy(option.id); setChoiceMenu(null); }} accessibilityRole="button" accessibilityLabel={`Sort books by ${option.label}`} accessibilityState={{ selected: sortBy === option.id }} style={styles.choiceOption}>
-              <Text style={styles.choiceText}>{option.label}</Text>{sortBy === option.id && <Icon name="check" size={18} color={palette.primary} />}
-            </Pressable>)}
+        {filterDraft && <ModalShell onClose={() => setFilterDraft(null)} align="bottom" maxWidth={560}>
+          <View style={styles.filterHeading}>
+            <Text accessibilityRole="header" style={styles.filterTitle}>Filters</Text>
+            <Pressable onPress={() => setFilterDraft({ topicId: 'popular', sortBy: 'popularity', language: 'en', viewMode: 'grid', gridColumns: 2 })}
+              accessibilityRole="button" accessibilityLabel="Reset book filters" style={styles.smallAction}>
+              <Text style={styles.filterAction}>Reset</Text>
+            </Pressable>
+            <Pressable onPress={() => setFilterDraft(null)} accessibilityRole="button" accessibilityLabel="Close book filters" style={styles.smallAction}>
+              <Icon name="close" size={20} color={palette.muted} />
+            </Pressable>
+          </View>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={styles.filterBody} keyboardShouldPersistTaps="handled">
+            <View style={styles.filterGroup}>
+              <Text accessibilityRole="header" style={styles.filterLabel}>Sort by</Text>
+              <View style={styles.filterChips}>{sortOptions.map(option => renderShelfChip(palette, option.label, filterDraft.sortBy === option.id,
+                () => setFilterDraft({ ...filterDraft, sortBy: option.id }), false, `Sort books by ${option.label}`))}</View>
+              {filterDraft.sortBy === 'mostPopular' && <Text style={styles.sortNote}>Ranked by Open Library reading-list activity.</Text>}
+              {(filterDraft.sortBy === 'title' || filterDraft.sortBy === 'author') && <Text style={styles.sortNote}>Sorting the loaded books.</Text>}
+              {filterDraft.sortBy === 'releaseDate' && source === 'gutenberg' && <Text style={styles.sortNote}>Approximate order of addition, based on Gutenberg ID.</Text>}
+            </View>
+            <View style={styles.filterGroup}>
+              <Text accessibilityRole="header" style={styles.filterLabel}>Subject</Text>
+              <View style={styles.filterChips}>{TOPICS.map(topic => renderShelfChip(palette, topic.id === 'popular' ? 'All subjects' : topic.label, filterDraft.topicId === topic.id,
+                () => setFilterDraft({ ...filterDraft, topicId: topic.id })))}</View>
+            </View>
+            <View style={styles.filterGroup}>
+              <Text accessibilityRole="header" style={styles.filterLabel}>Language</Text>
+              <View style={styles.filterChips}>{BROWSE_LANGUAGES.map(option => renderShelfChip(palette, option.label, filterDraft.language === option.id,
+                () => setFilterDraft({ ...filterDraft, language: option.id }), false, `Book language: ${option.label}`))}</View>
+              <Text style={styles.sortNote}>A book may have several translations. Check the EPUB language in details.</Text>
+            </View>
+            <View style={styles.filterGroup}>
+              <Text accessibilityRole="header" style={styles.filterLabel}>Layout</Text>
+              <View style={styles.filterChips}>
+                {([2, 3] as const).map(count => renderShelfChip(palette, `${count} columns`, filterDraft.viewMode === 'grid' && filterDraft.gridColumns === count,
+                  () => setFilterDraft({ ...filterDraft, viewMode: 'grid', gridColumns: count }), false, `${count}-column grid`))}
+                {renderShelfChip(palette, 'List', filterDraft.viewMode === 'list', () => setFilterDraft({ ...filterDraft, viewMode: 'list' }), false, 'List view')}
+              </View>
+            </View>
           </ScrollView>
+          <View style={styles.filterFooter}>
+            <Pressable onPress={applyFilters} accessibilityRole="button" accessibilityLabel="Show books" style={[styles.btn, styles.btnFilled]}>
+              <Text style={[styles.btnText, { color: palette.white }]}>Show books</Text>
+            </Pressable>
+          </View>
         </ModalShell>}
         {duplicateBook ? (
           <View style={styles.confirmationOverlay}>
@@ -822,7 +857,9 @@ const createStyles = (p: AppPalette) =>
     backBtn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
     title: { ...type.headlineSm, fontSize: 22, lineHeight: 28, color: p.onSurface },
     subtitle: { ...type.bodySm, color: p.muted },
+    searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20 },
     searchBox: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
@@ -830,27 +867,25 @@ const createStyles = (p: AppPalette) =>
       borderRadius: 10,
       borderWidth: 1, borderColor: p.border,
       paddingLeft: 12,
-      marginHorizontal: 20,
     },
     searchInput: { flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 6, fontFamily: F.sans, fontSize: 14, color: p.onSurface },
     chipRow: { ...shelfStyles.chipRow },
     browserControls: { gap: 0, paddingBottom: 4 },
-    controlRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
-    controlRowLarge: { flexWrap: 'wrap' },
-    menuTarget: { flex: 1, minWidth: 68, minHeight: 48, justifyContent: 'center' },
-    menuTargetLarge: { flexBasis: '44%', flexGrow: 1 },
-    menuFace: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 8, backgroundColor: p.surfaceContainer },
-    menuText: { ...type.labelSm, fontSize: 12, lineHeight: 18, color: p.onSurface, flexShrink: 1 },
-    choiceBody: { padding: 16, gap: 4 },
-    choiceHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    choiceOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 48, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8 },
-    choiceText: { ...type.bodyMd, color: p.onSurface, flexShrink: 1 },
+    filterButton: { width: 48, minHeight: 48, borderRadius: 10, backgroundColor: p.surfaceContainer, alignItems: 'center', justifyContent: 'center' },
+    filterDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 3, backgroundColor: p.primary },
+    filterSummary: { ...type.bodySm, fontSize: 12, lineHeight: 18, color: p.muted },
+    layoutSummary: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
+    filterHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 8, paddingTop: 8, paddingBottom: 4 },
+    filterTitle: { ...type.headlineSm, fontSize: 24, lineHeight: 30, color: p.onSurface, flex: 1 },
+    filterAction: { ...type.labelMd, color: p.primary },
+    filterBody: { paddingHorizontal: 20, paddingBottom: 12, gap: 16 },
+    filterGroup: { gap: 0 },
+    filterLabel: { ...type.labelSm, color: p.muted, paddingBottom: 2 },
+    filterChips: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 6 },
+    filterFooter: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: p.borderSoft },
     sortActive: { color: p.primary },
     sortNote: { ...type.bodySm, color: p.muted, marginTop: 0 },
-    countRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
+    countRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 4, paddingBottom: 8 },
     count: { ...type.labelSm, color: p.muted, flex: 1 },
     resultsContent: { paddingHorizontal: 20, paddingTop: 0, paddingBottom: 24, gap: 8 },
     resultsList: { gap: 12 },

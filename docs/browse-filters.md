@@ -1,12 +1,14 @@
 # Browse popularity and language (1.1.6)
 
-Browse books opens with **English** selected. The compact language menu also
+Browse books opens with **English** selected. Use the filter button beside
+search to open one bottom sheet for Sort by, Subject, Language and Layout.
+The language section also
 offers Any language, Spanish, French, German, Portuguese, Italian, Chinese,
 Japanese, Russian, Arabic, Hindi and Dutch. The choice stays active while
 searching, changing subjects or sources, opening details, and loading more pages.
 A newly opened Browse screen starts in English again.
 
-In All books, open **Sort books → Most popular** for Open Library's
+In All books, open **Filters → Sort by → Most popular** for Open Library's
 `readinglog` order: reading-list activity, including want-to-read, reading and
 finished records. This is distinct from the existing Trending now feed and is
 not a worldwide sales chart. The metric comes from Open Library's official
@@ -41,3 +43,19 @@ The Android journey exercises the English default, French selection, and Most
 popular selection through native controls. Live catalog availability and device
 execution are recorded by the build workflow rather than inferred from bundle
 exports.
+
+The filter sheet retains every existing subject and supported sort, all 13
+language choices (including Any language), and the 2-column, 3-column and List
+layouts. It uses the same themed, rounded-rectangle chips as the Library. The
+long option list scrolls between a fixed heading and Show books action. Choices
+are drafts until Show books; closing, tapping outside or Android Back discards
+them. Reset stages All subjects, default source sorting, English and a 2-column
+grid, while preserving the chosen source and search text. Subject filters now
+combine with search text instead of clearing or overriding it.
+
+Outside the sheet, Browse keeps the source chips and a quiet subject/language
+summary beside the current layout. Filter chips and sorting explanations no
+longer occupy a separate row above the books. The shared modal shell fades its
+backdrop in place and moves only the sheet card a short distance; it no longer
+slides the dark overlay up the screen. Reduced motion disables both entrance
+effects. Native animation appearance still needs checking on a phone.

@@ -65,7 +65,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
     PanResponder: { create: handlers => ({ panHandlers: handlers }) },
     FlatList: 'FlatList', SectionList: 'SectionList', TextInput: 'TextInput', ActivityIndicator: 'ActivityIndicator',
-    Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android', select: options => options[native.Platform.OS] ?? options.default },
+    Keyboard: { dismiss() {} }, Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android', select: options => options[native.Platform.OS] ?? options.default },
     StyleSheet: { create: styles => styles, hairlineWidth: 1 },
     Easing: { linear: x => x },
     Animated: {
@@ -514,8 +514,18 @@ test('sheets and dialogs omit their entrance animations when reduced motion is e
     assert.equal(h.render(ModalShell, { ...props, align }).props.animationType, 'none');
   }
   h.reduceMotion(false);
-  assert.equal(h.render(ModalShell, { ...props, align: 'bottom' }).props.animationType, 'slide');
+  assert.equal(h.render(ModalShell, { ...props, align: 'bottom' }).props.animationType, 'fade');
   assert.equal(h.render(ModalShell, props).props.animationType, 'fade');
+});
+
+test('bottom sheets fade a stationary scrim and animate only the card, stopping movement for reduced motion',()=>{
+ const h=harness({runEffects:true,reducedMotion:false});const {ModalShell}=h.load('../src/components/ui/ModalShell.tsx');
+ const props={align:'bottom',onClose(){},children:'Sheet'};let root=h.render(ModalShell,props);
+ assert.equal(root.props.animationType,'fade');const scrim=elements(root).find(node=>node.type==='Pressable');
+ const card=elements(root).find(node=>node.props?.accessibilityViewIsModal);assert.equal(card.type,'Animated.View');
+ assert.equal(elements(card).includes(scrim),false);assert.equal(scrim.props.style.some(style=>style?.transform),false);
+ assert.equal(card.props.style.at(-1).transform[0].translateY,h.animations[0].value);assert.equal(h.animations[0].value.value,24);assert.equal(h.animations[0].config.useNativeDriver,true);
+ h.reduceMotion(true);root=h.render(ModalShell,props);assert.equal(root.props.animationType,'none');assert.equal(h.animations[0].stopped,true);assert.equal(h.animations[0].value.value,0);h.unmount();
 });
 
 test('spinning icons stop their loop when reduced motion changes and retain a static glyph', () => {
@@ -2170,6 +2180,12 @@ function catalogHarness({ search, download, parse, save, remember, details, adde
     onOpenBook: id => calls.opened.push(id), onClose: () => calls.closed++, showToast: message => calls.toasts.push(message) };
   return { h, calls, props, item, BookRow, render: () => h.render(BrowseBooksScreen, props) };
 }
+function chooseBookFilter(f, label) {
+  let root=f.render();
+  labelled(root,'Open book filters').onPress();root=f.render();
+  labelled(root,label).onPress();root=f.render();
+  labelled(root,'Show books').onPress();return f.render();
+}
 const freeBookList = root => elements(root).find(node => node.type === 'FlatList').props;
 const freeBookRow = (f, root) => freeBookList(root).renderItem({ item: f.item }).props;
 const flushNative = () => new Promise(resolve => setImmediate(resolve));
@@ -2199,9 +2215,7 @@ test('already-imported Library descriptions use the formatter without rewriting 
 
 test('free-book covers and titles open details without downloading; Back retains catalog search and sort', async () => {
   const f = catalogHarness(); f.render(); await flushNative(); let root = f.render();
-  labelled(root, 'Sort books').onPress(); root = f.render();
-  labelled(root, 'Sort books by Title').onPress();
-  root = f.render();
+  root = chooseBookFilter(f, 'Sort books by Title');
   labelled(root, 'Search books by title or author').onChangeText('A Book');
   root = f.render(); fireNativeTimer(f.h, 450); f.render(); await flushNative(); root = f.render();
   const rowProps = freeBookRow(f, root), rowHarness = harness();
@@ -2216,7 +2230,7 @@ test('free-book covers and titles open details without downloading; Back retains
   assert.equal(f.calls.closed, 0); assert.equal(freeBookList(root).data, catalogList.data);
   assert.equal(f.calls.searches.length, 2); assert.ok(labelled(root, 'Back to library'));
   assert.equal(labelled(root, 'Search books by title or author').value, 'A Book');
-  assert.equal(labelled(root, 'Sort books').accessibilityValue.text, 'Title');
+  assert.match(labelled(root, 'Open book filters').accessibilityValue.text, /Title/);
   f.h.unmount(); rowHarness.unmount();
 });
 
@@ -2224,13 +2238,13 @@ test('free books share two/three columns and keep search outside the results lis
   const f = catalogHarness(); f.render(); await flushNative(); let root = f.render();
   assert.equal(freeBookList(root).numColumns, 2);
   labelled(root, 'Search books by title or author').onChangeText('A Book'); root = f.render();
-  labelled(root, '3-column grid').onPress(); root = f.render();
+  root = chooseBookFilter(f, '3-column grid');
   assert.equal(freeBookList(root).numColumns, 3); assert.equal(freeBookRow(f, root).dense, true);
   assert.equal(labelled(root, 'Search books by title or author').value, 'A Book');
   assert.equal(elements(freeBookList(root).ListHeaderComponent).some(node => node.type === 'TextInput'), false);
   assert.ok(freeBookRow(f, root).cardWidth < 120);
-  labelled(root, 'List view').onPress(); root = f.render(); assert.equal(freeBookList(root).numColumns, 1);
-  labelled(root, '2-column grid').onPress(); root = f.render(); assert.equal(freeBookList(root).numColumns, 2); f.h.unmount();
+  root = chooseBookFilter(f, 'List view'); assert.equal(freeBookList(root).numColumns, 1);
+  root = chooseBookFilter(f, '2-column grid'); assert.equal(freeBookList(root).numColumns, 2); f.h.unmount();
 });
 
 test('details requests are cancelled on Back; failures offer retry while keeping download available', async () => {
@@ -3043,24 +3057,43 @@ test('catalog cover images fall back to typography on missing/failed art and rec
  props={...props,book:{...props.book,coverUrl:'https://covers.openlibrary.org/b/id/2-L.jpg'}};root=h.render(BookCover,props);assert.ok(elements(root).find(n=>n.type==='Image'));h.unmount();
 });
 
-test('compact book controls keep subjects and sorting in menus with selected values and retain search on cancel',async()=>{
+test('Browse has one filter button; cancelling drafts preserves applied filters, search and layout',async()=>{
  const f=catalogHarness();f.render();await flushNative();let root=f.render();
  assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Sort books by Title'),false);
  assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Fiction'),false);
- assert.equal(labelled(root,'Sort books').accessibilityValue.text,'Trending now');
- assert.equal(labelled(root,'Choose book subjects').accessibilityValue.text,'All subjects');
- labelled(root,'Search books by title or author').onChangeText('shelley');root=f.render();
- labelled(root,'Sort books').onPress();root=f.render();assert.equal(labelled(root,'Sort books').accessibilityState.expanded,true);
- assert.ok(labelled(root,'Sort books by Title'));labelled(root,'Close book filters').onPress();root=f.render();assert.equal(labelled(root,'Search books by title or author').value,'shelley');
- labelled(root,'Choose book subjects').onPress();root=f.render();assert.ok(labelled(root,'Fiction'));root.props.onRequestClose();root=f.render();assert.equal(labelled(root,'Choose book subjects').accessibilityState.expanded,false);
- assert.equal(labelled(root,'Search books by title or author').value,'shelley');f.h.unmount();
+ assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Choose book subjects'),false);
+ assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Trending now · All subjects · English · 2 columns/);
+ labelled(root,'Search books by title or author').onChangeText('shelley');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();root=f.render();const before=f.calls.searches.length;
+ labelled(root,'Open book filters').onPress();root=f.render();assert.equal(labelled(root,'Open book filters').accessibilityState.expanded,true);
+ for(const label of ['Sort books by Title','Fiction','Book language: French','3-column grid']){labelled(root,label).onPress();root=f.render();}
+ assert.equal(f.calls.searches.length,before);assert.equal(freeBookList(root).numColumns,2);
+ labelled(root,'Close book filters').onPress();root=f.render();assert.equal(labelled(root,'Search books by title or author').value,'shelley');
+ assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Relevance · All subjects · English · 2 columns/);
+ labelled(root,'Open book filters').onPress();root=f.render();assert.equal(labelled(root,'Book language: English').accessibilityState.selected,true);
+ labelled(root,'Fiction').onPress();root=f.render();root.props.onRequestClose();root=f.render();assert.equal(labelled(root,'Open book filters').accessibilityState.expanded,false);
+ assert.equal(f.calls.searches.length,before);f.h.unmount();
 });
-test('subject and sort selection expose full options and large text gives controls space to wrap',async()=>{
+test('the scrollable filter sheet applies subject, language, sort and layout together without clearing search',async()=>{
  const f=catalogHarness();f.h.native.useWindowDimensions=()=>({width:320,height:640,fontScale:1.6});f.render();await flushNative();let root=f.render();
- const sort=labelled(root,'Sort books');assert.equal(sort.style[0].minHeight,48);assert.equal(sort.style[1].flexBasis,'44%');
- labelled(root,'Choose book subjects').onPress();root=f.render();const menu=elements(root).find(node=>node.type==='ModalShell');assert.ok(menu.props.cardStyle.height<=640*.75);
- labelled(root,'Fiction').onPress();root=f.render();await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.topic,'fiction');assert.equal(labelled(root,'Choose book subjects').accessibilityValue.text,'Fiction');
- labelled(root,'Sort books').onPress();root=f.render();assert.ok(labelled(root,'Sort books by Title'));labelled(root,'Sort books by Title').onPress();root=f.render();assert.equal(labelled(root,'Sort books').accessibilityValue.text,'Title');f.h.unmount();
+ labelled(root,'Search books by title or author').onChangeText('shelley');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();root=f.render();
+ labelled(root,'Open book filters').onPress();root=f.render();
+ const menu=elements(root).find(node=>node.type==='ModalShell');assert.equal(menu.props.align,'bottom');
+ const scroll=elements(menu).find(node=>node.type==='ScrollView');assert.equal(scroll.props.style.flexShrink,1);
+ assert.equal(elements(scroll).some(node=>node.props?.accessibilityLabel==='Show books'),false);
+ for(const label of ['Fiction','Sort books by Most popular','Book language: French','3-column grid']){const chip=labelled(root,label);assert.ok(chip.style.minHeight>=48);chip.onPress();root=f.render();assert.equal(labelled(root,label).accessibilityState.selected,true);}
+ labelled(root,'Show books').onPress();f.render();await flushNative();root=f.render();
+ const opts=f.calls.searches.at(-1).opts;assert.equal(opts.topic,'fiction');assert.equal(opts.query,'shelley');assert.equal(opts.language,'fr');assert.equal(opts.sort,'most-popular');assert.equal(opts.page,1);
+ assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Most popular · Fiction · French/);assert.equal(f.props.gridColumns,3);assert.equal(labelled(root,'Search books by title or author').value,'shelley');f.h.unmount();
+});
+test('Reset is staged until Show books, restores English and the default layout, and keeps the source and search',async()=>{
+ const f=catalogHarness();f.render();await flushNative();let root=f.render();
+ labelled(root,'Search books by title or author').onChangeText('shelley');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();
+ root=chooseBookFilter(f,'Book language: French');root=chooseBookFilter(f,'List view');root=chooseBookFilter(f,'Fiction');root=chooseBookFilter(f,'Sort books by Most popular');await flushNative();root=f.render();
+ labelled(root,'Open book filters').onPress();root=f.render();labelled(root,'Reset book filters').onPress();root=f.render();
+ assert.equal(labelled(root,'Book language: English').accessibilityState.selected,true);assert.equal(labelled(root,'2-column grid').accessibilityState.selected,true);
+ labelled(root,'Close book filters').onPress();root=f.render();assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Most popular · Fiction · French · List/);
+ labelled(root,'Project Gutenberg').onPress();root=f.render();labelled(root,'Open book filters').onPress();root=f.render();labelled(root,'Reset book filters').onPress();root=f.render();labelled(root,'Show books').onPress();f.render();await flushNative();root=f.render();
+ assert.equal(f.calls.searches.at(-1).opts.language,'en');assert.equal(f.calls.searches.at(-1).opts.source,'gutenberg');assert.equal(f.calls.searches.at(-1).opts.query,'shelley');assert.equal(f.calls.searches.at(-1).opts.topic,'');assert.equal(freeBookList(root).numColumns,2);f.h.unmount();
 });
 test('saved search results can render while a refresh is pending and stale callbacks cannot replace a newer query',async()=>{
  const requests=[];const f=catalogHarness({search:(opts,signal)=>new Promise(resolve=>requests.push({opts,signal,resolve}))});f.render();let root=f.render();
@@ -3082,9 +3115,9 @@ test('shared shelf chips use compact rounded rectangles inside full touch target
 test('loading placeholders follow two/three columns and list mode while the catalog request is pending',()=>{
  const f=catalogHarness({search:()=>new Promise(()=>{})});let root=f.render();
  let loading=freeBookList(root).ListEmptyComponent;assert.equal(loading.type.name,'BookShelfLoading');assert.equal(loading.props.viewMode,'grid');assert.equal(loading.props.columns,2);
- const wide=loading.props.cardWidth;labelled(root,'3-column grid').onPress();root=f.render();loading=freeBookList(root).ListEmptyComponent;
+ const wide=loading.props.cardWidth;root=chooseBookFilter(f,'3-column grid');loading=freeBookList(root).ListEmptyComponent;
  assert.equal(loading.props.columns,3);assert.ok(loading.props.cardWidth<wide);
- labelled(root,'List view').onPress();root=f.render();loading=freeBookList(root).ListEmptyComponent;assert.equal(loading.props.viewMode,'list');f.h.unmount();
+ root=chooseBookFilter(f,'List view');loading=freeBookList(root).ListEmptyComponent;assert.equal(loading.props.viewMode,'list');f.h.unmount();
 });
 test('shelf placeholders use real cover proportions, correct grid widths and one accessible busy state',()=>{
  const h=harness();const {BookShelfLoading}=h.load('../src/components/BookShelfLoading.tsx');
@@ -3100,9 +3133,9 @@ test('shelf placeholders use real cover proportions, correct grid widths and one
 });
 test('pagination loading uses the same selected shelf layout and trending counts do not claim a full-catalog total',async()=>{
  let next;const f=catalogHarness({search:async opts=>opts.page===1?{books:[{id:'openlibrary-OL1W',catalogKind:'work',source:'openlibrary',title:'A Book',author:'An Author',subjects:[],coverUrl:'',epubUrl:''}],hasMore:true,total:null,collection:'trending'}:new Promise(resolve=>{next=resolve;})});
- f.render();await flushNative();let root=f.render();assert.match(renderedText(freeBookList(root).ListHeaderComponent),/Trending books/);assert.match(renderedText(freeBookList(root).ListHeaderComponent),/1 book loaded/);
+ f.render();await flushNative();let root=f.render();assert.match(renderedText(freeBookList(root).ListHeaderComponent),/Trending/);assert.match(renderedText(freeBookList(root).ListHeaderComponent),/1 book loaded/);
  freeBookList(root).onEndReached();root=f.render();let loading=freeBookList(root).ListFooterComponent;assert.equal(loading.type.name,'BookShelfLoading');assert.equal(loading.props.columns,2);assert.equal(loading.props.rows,1);assert.equal(loading.props.more,true);
- labelled(root,'3-column grid').onPress();root=f.render();loading=freeBookList(root).ListFooterComponent;assert.equal(loading.props.columns,3);next({books:[],hasMore:false,total:null,collection:'trending'});await flushNative();f.h.unmount();
+ root=chooseBookFilter(f,'3-column grid');loading=freeBookList(root).ListFooterComponent;assert.equal(loading.props.columns,3);next({books:[],hasMore:false,total:null,collection:'trending'});await flushNative();f.h.unmount();
 });
 
 test('a confirmed local EPUB import clears hidden filters and reveals the unread book first without inventing reading history', async () => {
@@ -3514,17 +3547,18 @@ test('a missing-file book already in the library retains its ordinary removal fl
 });
 
 test('Browse defaults to English and offers Most popular without replacing the existing trending option',async()=>{
- const f=catalogHarness();f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.language,'en');assert.equal(labelled(root,'Choose book language').accessibilityValue.text,'English');
- labelled(root,'Sort books').onPress();root=f.render();assert.ok(labelled(root,'Sort books by Trending now'));labelled(root,'Sort books by Most popular').onPress();f.render();await flushNative();root=f.render();
- assert.equal(f.calls.searches.at(-1).opts.sort,'most-popular');assert.equal(f.calls.searches.at(-1).opts.language,'en');assert.equal(labelled(root,'Sort books').accessibilityValue.text,'Most popular');f.h.unmount();
+ const f=catalogHarness();f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.language,'en');assert.match(labelled(root,'Open book filters').accessibilityValue.text,/English/);
+ labelled(root,'Open book filters').onPress();root=f.render();assert.ok(labelled(root,'Sort books by Trending now'));labelled(root,'Sort books by Most popular').onPress();root=f.render();labelled(root,'Show books').onPress();f.render();await flushNative();root=f.render();
+ assert.equal(f.calls.searches.at(-1).opts.sort,'most-popular');assert.equal(f.calls.searches.at(-1).opts.language,'en');assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Most popular/);f.h.unmount();
 });
+
 test('language changes cancel older results, reset pagination, retain search and carry into later pages',async()=>{
  const f=catalogHarness({search:async()=>({books:[{id:'openlibrary-OL1W',source:'openlibrary',catalogKind:'work',title:'Book',author:'Author'}],hasMore:true,total:100})});f.render();await flushNative();let root=f.render();
  labelled(root,'Search books by title or author').onChangeText('shelley');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();root=f.render();const old=f.calls.searches.at(-1);
- labelled(root,'Choose book language').onPress();root=f.render();assert.equal(labelled(root,'Book language: English').accessibilityState.selected,true);labelled(root,'Book language: French').onPress();f.render();await flushNative();root=f.render();
- assert.equal(old.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.language,'fr');assert.equal(f.calls.searches.at(-1).opts.page,1);assert.equal(f.calls.searches.at(-1).opts.query,'shelley');assert.equal(labelled(root,'Choose book language').accessibilityValue.text,'French');
+ root=chooseBookFilter(f,'Book language: French');await flushNative();root=f.render();
+ assert.equal(old.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.language,'fr');assert.equal(f.calls.searches.at(-1).opts.page,1);assert.equal(f.calls.searches.at(-1).opts.query,'shelley');assert.match(labelled(root,'Open book filters').accessibilityValue.text,/French/);
  await freeBookList(root).onEndReached();await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.page,2);assert.equal(f.calls.searches.at(-1).opts.language,'fr');
- labelled(root,'Choose book language').onPress();root=f.render();labelled(root,'Book language: Any language').onPress();f.render();await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.language,'any');assert.equal(labelled(root,'Search books by title or author').value,'shelley');f.h.unmount();
+ root=chooseBookFilter(f,'Book language: Any language');await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.language,'any');assert.equal(labelled(root,'Search books by title or author').value,'shelley');f.h.unmount();
 });
 
 test('book details initially prefer the Browse language over an older saved EPUB preference',async()=>{

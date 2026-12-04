@@ -174,24 +174,24 @@ def check_library_search():
     tap('2-column grid');tap('Hide Library search')
 
 def check_free_books_controls():
-    tap('Browse books')
-    tap('Choose book language',contains=True)
+    tap('Browse books');tap('Open book filters')
     assert find('Book language: English').get('selected')=='true', 'Browse must default to English'
-    tap('Book language: French');tap('Choose book language',contains=True)
-    assert find('Book language: French').get('selected')=='true', 'Language choice was not applied'
-    tap('Book language: English')
+    tap_scrolled('Book language: French')
+    assert find('Book language: French').get('selected')=='true', 'Language draft was not selected'
+    tap('Show books');tap('Open book filters')
+    tap_scrolled('Book language: English');tap('Show books')
     field='Search books by title or author'
     tap(field);focused_field(field);type_text(field,'shelley')
-    tap('Sort books',contains=True);tap('Sort books by Most popular');tap('Sort books',contains=True)
+    tap('Open book filters');tap_scrolled('Sort books by Most popular')
     assert find('Sort books by Most popular').get('selected')=='true', 'Most popular was not selected'
-    tap('Sort books by Title')
+    tap('Show books');tap('Open book filters');tap_scrolled('Sort books by Title');tap('Show books')
     field_text(field,'shelley')
-    tap('Choose book subjects',contains=True);find('All subjects');tap('Close book filters')
+    tap('Open book filters');find('All subjects');tap('Close book filters')
     field_text(field,'shelley')
-    tap('3-column grid')
+    tap('Open book filters');tap_scrolled('3-column grid');tap('Show books')
     assert find(field).get('text')=='shelley', 'Changing free-book columns reset the search'
     screenshot('02c-free-books-layout')
-    tap('2-column grid');tap('Back to library')
+    tap('Open book filters');tap_scrolled('2-column grid');tap('Show books');tap('Back to library')
 
 def tap_google_books_source():
     size=adb('shell','wm','size').decode()

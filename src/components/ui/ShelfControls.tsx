@@ -25,8 +25,8 @@ export const shelfStyles = StyleSheet.create({
 });
 
 // Pure render helpers keep the exact same controls in both screens.
-export function renderShelfChip(palette: AppPalette, label: string, selected: boolean, onPress: () => void, disabled = false) {
-  return <Pressable key={label} disabled={disabled} onPress={() => { if (!disabled) onPress(); }} accessibilityRole="button" accessibilityLabel={label}
+export function renderShelfChip(palette: AppPalette, label: string, selected: boolean, onPress: () => void, disabled = false, accessibilityLabel = label) {
+  return <Pressable key={label} disabled={disabled} onPress={() => { if (!disabled) onPress(); }} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
     accessibilityState={{ selected, ...(disabled ? { disabled: true } : {}) }} style={disabled ? [shelfStyles.chipTarget, { opacity: 0.4 }] : shelfStyles.chipTarget}>
     <View pointerEvents="none" style={[shelfStyles.chipFace, { backgroundColor: selected ? palette.primaryContainer : palette.surfaceContainer }]}>
       <Text style={[shelfStyles.chipText, { color: selected ? palette.onPrimaryContainer : palette.onSurface }]}>{label}</Text>

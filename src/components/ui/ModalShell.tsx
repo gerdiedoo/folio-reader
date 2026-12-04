@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -40,12 +41,21 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   const palette = useAppTheme();
   const isBottom = align === 'bottom';
   const reducedMotion = useReducedMotion();
+  const entrance = useRef(new Animated.Value(isBottom && !reducedMotion ? 24 : 0)).current;
+  useEffect(() => {
+    if (!isBottom || reducedMotion) { entrance.setValue(0); return; }
+    const animation = Animated.timing(entrance, { toValue: 0, duration: 220, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [entrance, isBottom, reducedMotion]);
 
   return (
     <Modal
       visible
       transparent
-      animationType={reducedMotion ? 'none' : isBottom ? 'slide' : 'fade'}
+      // The scrim fades in place; only the sheet card moves. Native slide
+      // would lift the entire dark overlay from the bottom of the screen.
+      animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={onClose}
       statusBarTranslucent
     >
@@ -70,7 +80,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
             accessible={false}
             importantForAccessibility="no"
           />
-          <View
+          <Animated.View
             accessibilityViewIsModal
             onAccessibilityEscape={onClose}
             style={[
@@ -83,10 +93,11 @@ export const ModalShell: React.FC<ModalShellProps> = ({
                 paddingBottom: isBottom ? insets.bottom : 0,
               },
               cardStyle,
+              { transform: [{ translateY: entrance }] },
             ]}
           >
             {children}
-          </View>
+          </Animated.View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
