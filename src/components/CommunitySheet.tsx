@@ -129,6 +129,23 @@ function ReviewCard({ review, byBook }: { review: Review; byBook?: boolean }) {
     onPress={() => byBook ? open({ screen: 'profile', owner: review.user_id, handle: review.reader_profiles.handle })
       : open({ screen: 'book', book: { book_key: review.book_key, title: review.title, author: review.author } })} />;
 }
+function GuestReviews({ book, open, onSignIn }: { book?: SharedBook; open: Actions['open']; onSignIn(): void }) {
+  const palette = useAppTheme();
+  const key = book?.book_key;
+  const load = useCallback((page: number) => community.publicReviews(key, page), [key]);
+  return <>
+    {book && <Label>{book.author}</Label>}
+    <Label heading>{book ? 'Reader reviews' : 'Recent reader reviews'}</Label>
+    <Pages load={load} empty={book ? 'No reviews for this book yet.' : 'No reviews have been published yet.'} item={r => {
+      const caption = ['@' + r.handle, r.rating === null ? '' : r.rating + ' / 5 stars', r.body].filter(Boolean).join('\n');
+      const id = JSON.stringify([r.book_key, r.handle]);
+      return book ? <View key={id} style={[styles.card, { backgroundColor: palette.surfaceContainer }]}><Label>{caption}</Label></View>
+        : <Tile key={id} title={r.title} caption={caption}
+            onPress={() => open({ screen: 'book', book: { book_key: r.book_key, title: r.title, author: r.author } })} />;
+    }} />
+    <Button label="Sign in to rate or review" onPress={onSignIn} />
+  </>;
+}
 function Profile({ owner }: { owner: string }) {
   const { me, open, run, revision } = useActions();
   const reader = useLoad(useCallback(() => community.profile(owner), [owner]), revision);
@@ -185,6 +202,7 @@ function ReviewEditor({ book, initial }: { book: SharedBook; initial: Review | n
   const [body, setBody] = useState(initial?.body ?? '');
   return <View style={styles.group}><Label heading>Your review</Label>
     <View style={styles.row}>{[1,2,3,4,5].map(n => <Button key={n} label={n + ' ★'} selected={rating === n} primary={rating === n} onPress={() => setRating(rating === n ? null : n)} />)}</View>
+    <Label>Your reader name, rating and review are visible to everyone.</Label>
     <Field label="Write a review (optional)" value={body} change={setBody} max={4000} multi />
     <View style={styles.row}><Button primary label={initial ? 'Update public review' : 'Publish review'} disabled={!rating && !body.trim()}
       onPress={() => run(() => community.publish(me, book, rating, body.trim()), 'Review published.')} />
@@ -263,7 +281,7 @@ function CommunitySheet({ userId, initial, signIn, close }: { userId?: string; i
       </View>
       <ScrollView key={stack.length} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
         {!!feedback && <Text accessibilityLiveRegion="polite" style={[type.labelLg, { color: palette.primary }]}>{feedback}</Text>}
-        {!userId ? <><Label>Sign in to save books, review them and explore other readers’ lists.</Label><Button primary label="Sign in with Google" onPress={() => run(signIn)} /></>
+        {!userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
           : profile.value === undefined ? <Wait {...profile} />
           : route.screen === 'home' ? <Home />
           : route.screen === 'profile' ? <Profile owner={route.owner} />

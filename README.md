@@ -31,6 +31,8 @@ works in Expo Go; no custom native code.
 
 5. For Community, apply the [reader community migration](supabase/migrations/202612040001_community.sql) in the same project's SQL Editor. It adds profiles, reviews, lists, list comments and readlists. Publication requires a reader-chosen handle. Signed-in readers can view published content. Readlists start private and can be shared from **Account → Community → My profile**.
 
+6. Apply the [guest reviews migration](supabase/migrations/202612040002_guest_reviews.sql) after the Community migration. Guests can read published ratings and reviews under **Account → Community** or **Reviews & lists** on a book. Main and Dev each show content from their own project.
+
 ## What changed from the web version
 
 | Web | Native |

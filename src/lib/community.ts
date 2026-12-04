@@ -3,6 +3,7 @@ import type { SharedBook } from './communityBooks';
 
 export interface Reader { user_id: string; handle: string; share_readlist: boolean }
 export interface ReadingList { id: string; user_id: string; name: string; reader_profiles: { handle: string } }
+export interface PublicReview extends SharedBook { handle: string; rating: number | null; body: string }
 export interface Review extends SharedBook { user_id: string; rating: number | null; body: string; reader_profiles: { handle: string } }
 export interface Comment { id: string; user_id: string; body: string; reader_profiles: { handle: string } }
 export const PAGE_SIZE = 20;
@@ -44,6 +45,11 @@ export const community = {
   unsave: (owner: string, key: string) => result(supabase.from('reader_readlist').delete().eq('user_id', owner).eq('book_key', key)),
   reviews: (field: 'user_id' | 'book_key', value: string, page: number) => result(supabase.from('reader_reviews').select(reviewFields).eq(field, value)
     .order('created_at', { ascending: false }).order('user_id').order('book_key').range(...range(page)).returns<Review[]>()),
+  publicReviews: (key: string | undefined, page: number) => {
+    const query = supabase.from('reader_public_reviews').select('book_key,title,author,handle,rating,body');
+    return result((key === undefined ? query : query.eq('book_key', key)).order('created_at', { ascending: false })
+      .order('book_key').order('handle').range(...range(page)).returns<PublicReview[]>());
+  },
   myReview: (owner: string, key: string) => result(supabase.from('reader_reviews').select(reviewFields).eq('user_id', owner).eq('book_key', key).maybeSingle<Review>()),
   publish: (owner: string, book: SharedBook, rating: number | null, body: string) => result(supabase.from('reader_reviews')
     .upsert({ user_id: owner, ...book, rating, body }, { onConflict: 'user_id,book_key' })),

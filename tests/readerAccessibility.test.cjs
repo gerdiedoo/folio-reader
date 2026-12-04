@@ -168,6 +168,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     unmount() {
       for (const effect of effects.values()) effect.cleanup?.();
       effects.clear();
+      slots.length = 0;
     },
   };
 }
@@ -3605,4 +3606,33 @@ test('outage alternatives exclude disabled, unreadable, unconfigured and incompa
  f.render();await flushNative();let root=chooseBookFilter(f,'Book language: French');await flushNative();root=f.render();
  assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel?.startsWith('Browse ')),false);
  f.props.sourceSettings={enabled:['standard'],status:'loading'};root=f.render();assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel==='Browse Standard Ebooks instead'),false);f.h.unmount();
+});
+
+test('guests reach published ratings and text reviews from Community and a book without signing in', async () => {
+  const book = { book_key: 'openlibrary-OL123W', title: 'Example', author: 'Writer' };
+  for (const initial of [{ screen: 'home' }, { screen: 'book', book }]) {
+    const calls = [];
+    const modules = { 'expo-crypto': {}, '../lib/community': { community: {
+      publicReviews: async (key, page) => { calls.push([key, page]); return []; },
+    }, PAGE_SIZE: 20 } };
+    const entryHarness = harness({ moduleMocks: modules });
+    const { CommunityEntry } = entryHarness.load('../src/components/CommunitySheet.tsx');
+    const entryProps = { resolveBook: initial.book && (async () => book), signIn: () => assert.fail('Unexpected sign-in') };
+    await elements(entryHarness.render(CommunityEntry, entryProps)).find(n => n.type === 'Pressable').props.onPress();
+    const sheet = elements(entryHarness.render(CommunityEntry, entryProps)).find(n => n.type?.name === 'CommunitySheet');
+    entryHarness.unmount();
+    const guest = elements(entryHarness.render(sheet.type, sheet.props)).find(n => n.type?.name === 'GuestReviews');
+    assert.ok(guest);
+    entryHarness.unmount();
+    const guestPage = entryHarness.render(guest.type, guest.props);
+    const pages = elements(guestPage).find(n => n.type?.name === 'Pages').props;
+    await pages.load(1);
+    assert.deepEqual(calls, [[initial.book?.book_key, 1]]);
+    for (const review of [{ rating: 4, body: '' }, { rating: null, body: 'Loved the ending.' }]) {
+      const row = pages.item({ ...book, ...review, handle: 'reader' });
+      const caption = initial.book ? row.props.children.props.children : row.props.caption;
+      assert.ok(caption.includes('@reader'));
+      assert.ok(caption.includes(review.body || '4 / 5 stars'));
+    }
+  }
 });

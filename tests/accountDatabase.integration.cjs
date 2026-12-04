@@ -184,6 +184,25 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         check('(select count(*)=0 from reader_comments)', 'Comment removal failed')));
       sql('set role anon; ' + denied('select * from reader_profiles') + ' reset role;');
     });
+    await t.test('guests can read published ratings and review text without account access', () => {
+      const guest = fs.readFileSync(path.join(root, 'supabase/migrations/202612040002_guest_reviews.sql'), 'utf8');
+      sql(guest); sql(guest);
+      sql(role(B, `
+        insert into reader_reviews(book_key,title,author,rating) values ('star-only','Stars','Author',4);
+        insert into reader_reviews(book_key,title,author,body) values ('text-only','Words','Author','A good read.');
+      `));
+      sql(`set role anon;
+        ${check("(select count(*)=1 from reader_public_reviews where book_key='star-only' and handle='second_reader' and rating=4 and body='')", 'Guest rating missing')}
+        ${check("(select count(*)=1 from reader_public_reviews where book_key='text-only' and rating is null and body='A good read.')", 'Guest review missing')}
+        ${check("(select count(*)=1 from reader_public_reviews where book_key='openlibrary-OL123W' and rating=5 and handle='first_reader')", 'Pre-existing review missing')}
+        ${check("(select array_agg(column_name::text order by ordinal_position) = array['book_key','title','author','handle','rating','body','created_at'] from information_schema.columns where table_schema='public' and table_name='reader_public_reviews')", 'Unexpected public fields')}
+        ${['reader_profiles','reader_reviews','reader_lists','reader_list_books','reader_comments','reader_readlist'].map(t => denied('select * from ' + t)).join('')}
+        ${denied("insert into reader_reviews(user_id,book_key,title,author,rating) values ('"+A+"','fake','Fake','Author',5)")}
+        ${check("not has_table_privilege(current_user,'reader_public_reviews','INSERT') and not has_table_privilege(current_user,'reader_public_reviews','UPDATE') and not has_table_privilege(current_user,'reader_public_reviews','DELETE')", 'Guest write access')}
+        reset role;`);
+      sql(role(B, "delete from reader_reviews where book_key='text-only';"));
+      sql("set role anon;" + check("(select count(*)=0 from reader_public_reviews where book_key='text-only')", 'Removed review still published') + "reset role;");
+    });
   } finally {
     try { if (created) docker('rm', '-f', container); } catch { /* Nothing created or already removed. */ }
   }
