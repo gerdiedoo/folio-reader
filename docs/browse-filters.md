@@ -1,85 +1,68 @@
-# Browse popularity and language (1.1.6)
+# Browse books filters — current development
 
-Browse books opens with **English** selected. Use the filter button beside
-search to open one bottom sheet for Sort by, Subject, Language and Layout.
-The language section also
-offers Any language, Spanish, French, German, Portuguese, Italian, Chinese,
-Japanese, Russian, Arabic, Hindi and Dutch. The choice stays active while
-searching, changing subjects or sources, opening details, and loading more pages.
-A newly opened Browse screen starts in English again.
+Published Folio 1.1.7 predates the public-API correction described here.
 
-In All books, open **Filters → Sort by → Most popular** for Open Library's
-`readinglog` order: reading-list activity, including want-to-read, reading and
-finished records. This is distinct from the existing Trending now feed and is
-not a worldwide sales chart. The metric comes from Open Library's official
-[work-search scheme](https://github.com/internetarchive/openlibrary/blob/master/openlibrary/plugins/worksearch/schemes/works.py).
-Search and subject filters combine with that ranking. EPUB sources retain their
-own supported ordering; the global Most popular option is offered for All books.
+Browse opens with **English** selected. The filter button beside search opens
+one themed bottom sheet for Sort by, Subject, Language and Layout. All existing
+subjects remain available. Languages are English, Any language, Spanish, French,
+German, Portuguese, Italian, Chinese, Japanese, Russian, Arabic, Hindi and Dutch.
+Layouts are two columns, three columns or List.
 
-The initial screen retains the small trending feed that fixed slow startup.
-Its requested work fields now include languages. Language filtering uses those
-work languages while keeping the real page cursor; a page can contain fewer
-matches, and Load more continues the feed. Explicit searches and Most popular
-use Open Library's server language facet. Caches are separated by both request
-and selected language, including saved trending pages and offline results.
+Options scroll between a fixed heading and Show books action. Choices remain
+as drafts until Show books. Closing, tapping outside or Android Back discards
+them. Reset stages All subjects, default source sorting, English and two columns,
+while preserving source and search. A newly opened Browse screen starts in
+English again. Source selection and a quiet applied-filter summary remain above
+the books. Chips share the Library's rounded-rectangle design and touch targets.
 
-Gutenberg receives its `languages` filter, Google Books receives `langRestrict`,
-and Internet Archive receives a language clause with ISO/name variants.
-Standard Ebooks and the current English Wikisource integration explain that
-they offer English editions when a different language is chosen. OAPEN, DOAB and
-Feedbooks filter known edition metadata while retaining provider pagination.
-Unknown languages are included only under Any language in these filtered lists.
-The Checked EPUBs collection uses the saved editions' language metadata.
+## Public Open Library catalog
 
-A work may have several translations, and the catalog cover may represent a
-different edition. A matching book is not a promise of an English EPUB download.
-Book details initially prefer the selected Browse language and label individual
-EPUB editions, so readers can confirm the language before downloading.
+All books uses public `/search.json` for startup, searches, subjects and later
+pages. Startup uses the work-search `trending` sort; **Most popular** uses
+`readinglog`, Open Library reading-list activity rather than sales. Newest uses
+`new`. Title/author sort the loaded books, as the sheet explains.
 
-Regression coverage verifies the real query URLs, ISO and regional aliases,
-English startup, filtered trending cursors, language-isolated cache entries,
-source changes, cancellation, pagination resets and retained search text.
-The Android journey exercises the English default, French selection, and Most
-popular selection through native controls. Live catalog availability and device
-execution are recorded by the build workflow rather than inferred from bundle
-exports.
+Search text, subject and the three-letter language facet combine on the server.
+Work metadata may represent multiple translations, and a cover can belong to a
+different edition. Book details prefer the Browse language and label individual
+EPUB editions so readers can confirm the language before downloading.
 
-The filter sheet retains every existing subject and supported sort, all 13
-language choices (including Any language), and the 2-column, 3-column and List
-layouts. It uses the same themed, rounded-rectangle chips as the Library. The
-long option list scrolls between a fixed heading and Show books action. Choices
-are drafts until Show books; closing, tapping outside or Android Back discards
-them. Reset stages All subjects, default source sorting, English and a 2-column
-grid, while preserving the chosen source and search text. Subject filters now
-combine with search text instead of clearing or overriding it.
+No live `/trending/now.json` or `/trending/daily.json` calls remain. Older saved
+feed pages can appear during a public-API refresh or outage. They cannot paginate
+into a different dataset. Saved pages are labelled, query/language caches remain
+separate, and a refresh can be retried. See [the official-API audit](openlibrary-api-audit.md)
+for exact sources, request parameters and verification limits.
 
-Outside the sheet, Browse keeps the source chips and a quiet subject/language
-summary beside the current layout. Filter chips and sorting explanations no
-longer occupy a separate row above the books. The shared modal shell fades its
-backdrop in place and moves only the sheet card a short distance; it no longer
-slides the dark overlay up the screen. Reduced motion disables both entrance
-effects. Native animation appearance still needs checking on a phone.
+## Independent EPUB sources
 
+Provider filters retain their supported sorts. Gutenberg receives its language
+filter, Google receives `langRestrict`, and Internet Archive receives a language
+clause. Standard Ebooks and English Wikisource explain their English-only scope.
+OAPEN, DOAB and Feedbooks filter known edition metadata while preserving provider
+pagination. Checked EPUBs uses the saved editions' language metadata. Unknown
+languages are included under Any language.
 
-### Browse recovery (1.1.7)
+If Open Library cannot be reached, the error screen offers up to two enabled
+EPUB sources directly, preserving search and language. Disabled/unreadable source
+preferences do not produce shortcuts; English-only sources are not suggested
+for another language, and Google Books requires a saved key. These are explicit
+source changes, not replacement Open Library results.
 
-Startup now uses the plain `/trending/now.json?limit=18` URL. A missing, malformed,
-slow or temporarily unavailable recent feed can fall back once to the daily
-feed; each feed attempt has a 10-second deadline and no transport retries. Rate
-limits do not trigger fallback requests. A saved page appears immediately and is
-kept on refresh failure, without waiting for a second feed attempt. Previous
-custom-field cache URLs are normalized so installed readers keep those saved
-pages after upgrading.
+Source catalogs, details and verified EPUB links can operate without Open
+Library. A metadata outage pauses optional cover matching for one minute;
+provider pages use typography covers immediately during that pause. Otherwise,
+optional matching has one six-second attempt. Cancellation and a missing single
+work do not mark the whole metadata service unavailable. Shared server backoff
+also honors `Retry-After` on rate-limit and temporary-service responses.
 
-Daily results are labelled, their next pages use the daily feed, and cached
-results cannot paginate while a first-page refresh could still switch datasets.
-The active sort remains visible on loading/error screens. A failed unfiltered
-Most popular/Newest request offers Browse trending instead, without silently
-substituting another ranking. Search and selected subjects now combine in the
-actual API query as well as the UI. Source downloads and private reading data
-are unaffected.
+## Modal movement and checks
 
-Verification exercises simulated service timeouts, malformed bodies, rate
-limits, cancellation, cache migration and feed pagination. Live Open Library
-access is blocked by this Cloud environment's network policy; a successful
-bundle or emulator control check does not establish live catalog availability.
+Shared modal backdrops fade in place. Only the sheet card makes a short entrance
+movement; reduced motion disables both effects. Native animation appearance
+still needs phone verification.
+
+Regression coverage exercises the real query URLs and event handlers, drafts,
+Reset/cancel/apply, retained search text, language aliases, source changes,
+pagination, cache migration, cancellation, outage recovery and server backoff.
+Cloud network policy prevents direct live-service verification. Unit tests or a
+bundle export do not establish production availability.

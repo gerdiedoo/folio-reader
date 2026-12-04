@@ -1,3 +1,4 @@
+import { requestOpenLibrary } from './openLibraryRequest';
 import { languageMatches, languageIso } from './browseFilters';
 import type { CatalogBook, CatalogPage, CatalogSource, CatalogSort } from './catalog';
 import { archiveEpubLinks, sourceUrl, record } from './catalogProviders';
@@ -17,7 +18,9 @@ const googleKey = (access: CatalogAccess) => {
 function googleUrl(path: string, access: CatalogAccess): string {
   return `https://www.googleapis.com/books/v1/${path}${path.includes('?') ? '&' : '?'}key=${encodeURIComponent(googleKey(access))}`;
 }
-async function json(url: string, signal?: AbortSignal) { return catalogRequest(url, 'json', signal); }
+async function json(url: string, signal?: AbortSignal) {
+  return url.startsWith('https://openlibrary.org/') ? requestOpenLibrary(url, signal) : catalogRequest(url, 'json', signal);
+}
 async function checkedArchive(identifier: string, signal?: AbortSignal): Promise<{ links: string[]; data: unknown }> {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$/.test(identifier)) throw new CatalogError('unavailable');
   const data = await json(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, signal);

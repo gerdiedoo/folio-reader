@@ -20,7 +20,7 @@ export function openLibraryPage(value: unknown, page: number): CatalogPage {
     const id = text(raw.key).split('/').pop()!;
     books.push({ id: `openlibrary-${id}`, source: 'openlibrary', sourceRecordId: id, archiveIds: archiveIds.slice(0, 3),
       title: text(raw.title), author: strings(raw.author_name).join(', ') || 'Unknown Author', downloads: 0, subjects: [],
-      coverUrl: Number.isSafeInteger(raw.cover_i) && Number(raw.cover_i) > 0 ? `https://covers.openlibrary.org/b/id/${raw.cover_i}-L.jpg` : '',
+      coverUrl: Number.isSafeInteger(raw.cover_i) && Number(raw.cover_i) > 0 ? `https://covers.openlibrary.org/b/id/${raw.cover_i}-L.jpg?default=false` : '',
       detailUrl: `https://openlibrary.org/works/${id}.json`, epubUrl: '' });
   }
   return empty(books, page * PAGE_SIZE < Number(value.numFound), 'Open Library lists public-access scans. EPUB availability is checked against Internet Archive before download.');

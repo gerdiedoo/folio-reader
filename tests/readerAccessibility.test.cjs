@@ -3062,7 +3062,7 @@ test('Browse has one filter button; cancelling drafts preserves applied filters,
  assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Sort books by Title'),false);
  assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Fiction'),false);
  assert.equal(elements(root).some(node=>node.props?.accessibilityLabel==='Choose book subjects'),false);
- assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Trending now · All subjects · English · 2 columns/);
+ assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Trending · All subjects · English · 2 columns/);
  labelled(root,'Search books by title or author').onChangeText('shelley');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();root=f.render();const before=f.calls.searches.length;
  labelled(root,'Open book filters').onPress();root=f.render();assert.equal(labelled(root,'Open book filters').accessibilityState.expanded,true);
  for(const label of ['Sort books by Title','Fiction','Book language: French','3-column grid']){labelled(root,label).onPress();root=f.render();}
@@ -3548,7 +3548,7 @@ test('a missing-file book already in the library retains its ordinary removal fl
 
 test('Browse defaults to English and offers Most popular without replacing the existing trending option',async()=>{
  const f=catalogHarness();f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.language,'en');assert.match(labelled(root,'Open book filters').accessibilityValue.text,/English/);
- labelled(root,'Open book filters').onPress();root=f.render();assert.ok(labelled(root,'Sort books by Trending now'));labelled(root,'Sort books by Most popular').onPress();root=f.render();labelled(root,'Show books').onPress();f.render();await flushNative();root=f.render();
+ labelled(root,'Open book filters').onPress();root=f.render();assert.ok(labelled(root,'Sort books by Trending'));labelled(root,'Sort books by Most popular').onPress();root=f.render();labelled(root,'Show books').onPress();f.render();await flushNative();root=f.render();
  assert.equal(f.calls.searches.at(-1).opts.sort,'most-popular');assert.equal(f.calls.searches.at(-1).opts.language,'en');assert.match(labelled(root,'Open book filters').accessibilityValue.text,/Most popular/);f.h.unmount();
 });
 
@@ -3568,7 +3568,7 @@ test('book details initially prefer the Browse language over an older saved EPUB
 });
 
 
-test('a slow Most popular query keeps its sort visible and can explicitly switch to the smaller trending feed',async()=>{
+test('a slow Most popular query keeps its sort visible and can explicitly switch to trending ranking',async()=>{
  const {CatalogError}=require('./loadTypeScript.cjs').loadTypeScript('./src/lib/catalogRequest.ts');
  const f=catalogHarness({search:async opts=>{if(opts.sort==='most-popular')throw new CatalogError('timeout');return {books:[],hasMore:false,total:0};}});
  f.render();await flushNative();let root=chooseBookFilter(f,'Sort books by Most popular');await flushNative();root=f.render();
@@ -3576,15 +3576,33 @@ test('a slow Most popular query keeps its sort visible and can explicitly switch
  labelled(freeBookList(root).ListEmptyComponent,'Browse trending instead').onPress();f.render();await flushNative();root=f.render();
  assert.equal(f.calls.searches.length,before+1);assert.equal(f.calls.searches.at(-1).opts.sort,'popular');assert.equal(f.calls.searches.at(-1).opts.topic,'');assert.equal(f.calls.searches.at(-1).opts.language,'en');f.h.unmount();
 });
-test('daily recovery is labelled and later pages stay in the same feed',async()=>{
- const f=catalogHarness({search:async()=>({books:[{id:'openlibrary-OL1W',source:'openlibrary',catalogKind:'work',title:'Book',author:'Author'}],hasMore:true,total:null,collection:'trending',trendingPeriod:'daily'})});
- f.render();await flushNative();let root=f.render();assert.match(renderedText(freeBookList(root).ListHeaderComponent),/Daily trending/);
- await freeBookList(root).onEndReached();assert.equal(f.calls.searches.at(-1).opts.trendingPeriod,'daily');assert.equal(f.calls.searches.at(-1).opts.page,2);f.h.unmount();
+test('public trending pages retain their ranking during pagination',async()=>{
+ const f=catalogHarness({search:async()=>({books:[{id:'openlibrary-OL1W',source:'openlibrary',catalogKind:'work',title:'Book',author:'Author'}],hasMore:true,total:null,collection:'trending'})});
+ f.render();await flushNative();let root=f.render();assert.match(renderedText(freeBookList(root).ListHeaderComponent),/Trending/);
+ await freeBookList(root).onEndReached();assert.equal(f.calls.searches.at(-1).opts.sort,'popular');assert.equal(f.calls.searches.at(-1).opts.page,2);f.h.unmount();
 });
-test('saved daily pages cannot paginate into the recent feed while a first-page refresh is pending',async()=>{
+test('saved pages cannot paginate while their first-page refresh is pending',async()=>{
  let resolve;const f=catalogHarness({search:()=>new Promise(r=>{resolve=r;})});let root=f.render();
- f.calls.searches[0].opts.onCached({books:[f.item],hasMore:true,total:null,collection:'trending',trendingPeriod:'daily'});root=f.render();
+ f.calls.searches[0].opts.onCached({books:[f.item],hasMore:true,total:null,collection:'trending'});root=f.render();
  await freeBookList(root).onEndReached();assert.equal(f.calls.searches.length,1);
- resolve({books:[f.item],hasMore:true,total:null,collection:'trending',trendingPeriod:'now'});await flushNative();root=f.render();
- freeBookList(root).onEndReached();assert.equal(f.calls.searches.at(-1).opts.trendingPeriod,'now');assert.equal(f.calls.searches.at(-1).opts.page,2);f.h.unmount();
+ resolve({books:[f.item],hasMore:true,total:null,collection:'trending'});await flushNative();root=f.render();
+ freeBookList(root).onEndReached();assert.equal(f.calls.searches.at(-1).opts.sort,'popular');assert.equal(f.calls.searches.at(-1).opts.page,2);f.h.unmount();
+});
+
+
+test('an Open Library error offers enabled independent sources and preserves search when switching',async()=>{
+ const {CatalogError}=require('./loadTypeScript.cjs').loadTypeScript('./src/lib/catalogRequest.ts');
+ const f=catalogHarness({search:async opts=>{if(opts.source==='all')throw new CatalogError('timeout');return {books:[],hasMore:false,total:0};}});
+ f.props.sourceSettings={enabled:['standard'],status:'ready'};f.render();await flushNative();let root=f.render();
+ labelled(root,'Search books by title or author').onChangeText('Frankenstein');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();root=f.render();
+ const error=freeBookList(root).ListEmptyComponent;assert.ok(labelled(error,'Browse Standard Ebooks instead'));
+ assert.equal(elements(error).some(n=>n.props?.accessibilityLabel==='Browse Project Gutenberg instead'),false);
+ labelled(error,'Browse Standard Ebooks instead').onPress();f.render();await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.source,'standard');assert.equal(f.calls.searches.at(-1).opts.query,'Frankenstein');assert.equal(f.calls.searches.at(-1).opts.language,'en');f.h.unmount();
+});
+test('outage alternatives exclude disabled, unreadable, unconfigured and incompatible sources',async()=>{
+ const {CatalogError}=require('./loadTypeScript.cjs').loadTypeScript('./src/lib/catalogRequest.ts');
+ const f=catalogHarness({search:async()=>{throw new CatalogError('timeout');}});f.props.sourceSettings={enabled:['standard','wikisource','google'],status:'ready'};
+ f.render();await flushNative();let root=chooseBookFilter(f,'Book language: French');await flushNative();root=f.render();
+ assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel?.startsWith('Browse ')),false);
+ f.props.sourceSettings={enabled:['standard'],status:'loading'};root=f.render();assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel==='Browse Standard Ebooks instead'),false);f.h.unmount();
 });

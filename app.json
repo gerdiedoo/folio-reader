@@ -3,7 +3,7 @@
     "name": "Folio",
     "slug": "folio-reader",
     "scheme": "folio",
-    "version": "1.1.7",
+    "version": "1.1.8",
     "icon": "./assets/folio-logo.png",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
