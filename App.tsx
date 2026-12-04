@@ -1069,7 +1069,6 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       }} />}
       {isProfileOpen && (
         <ProfileModal
-          communityEntry={<CommunityEntry library={books} userId={user?.id} signIn={handleGoogleSignIn} />}
           goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
           hasLegacyData={hasLegacyData}
           authError={authError}

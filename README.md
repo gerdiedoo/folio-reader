@@ -29,9 +29,9 @@ works in Expo Go; no custom native code.
    - the `exp://…/--/auth-callback` URL shown in the app's profile → setup guide (Expo Go)
 4. Enable the Google provider as described in that same guide.
 
-5. For Community, apply the [reader community migration](supabase/migrations/202612040001_community.sql) in the same project's SQL Editor. It adds profiles, reviews, lists, list comments and readlists. Publication requires a reader-chosen handle. Signed-in readers can view published content. Readlists start private and can be shared from **Account → Community → My profile**.
+5. For Community, apply the [reader community migration](supabase/migrations/202612040001_community.sql) in the same project's SQL Editor. It adds profiles, reviews, lists, list comments and readlists. Publication requires a reader-chosen handle. Signed-in readers can view published content. Readlists start private and can be shared from **Library → Community → My profile**.
 
-6. Apply the [guest reviews migration](supabase/migrations/202612040002_guest_reviews.sql) after the Community migration. Guests can read published ratings and reviews under **Account → Community** or **Reviews & lists** on a book. Main and Dev each show content from their own project.
+6. Apply the [guest reviews migration](supabase/migrations/202612040002_guest_reviews.sql) after the Community migration. Guests can read published ratings and reviews under **Library → Community** or **Reviews & lists** on a book. Main and Dev each show content from their own project.
 
 ## What changed from the web version
 

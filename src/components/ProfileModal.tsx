@@ -11,7 +11,6 @@ import { ModalShell } from './ui/ModalShell';
 import { ProgressBar } from './ui/ProgressBar';
 
 interface ProfileModalProps {
-  communityEntry?: React.ReactNode;
   goal: ReadingGoal;
   hasLegacyData?: boolean;
   authError?: string;
@@ -56,7 +55,7 @@ const GoogleG: React.FC = () => (
 );
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
-  communityEntry, goal, hasLegacyData = false, authError,
+  goal, hasLegacyData = false, authError,
   libraryStatus,
   bookCount,
   user,
@@ -163,7 +162,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           <Text style={styles.name}>{user?.fullName || 'Guest'}</Text>
           <Text style={styles.email}>{user?.email || 'Not signed in'}</Text>
-          {communityEntry}
           {hasLegacyData && <View style={{ gap: 4, paddingVertical: 12 }}>
             <Text style={[styles.backupDescription, { color: colors.onSurface }]}>Your older library is preserved on this device.</Text>
             <Text style={styles.backupDescription}>It hasn’t been assigned to this reading space. Guest and accounts keep separate books and notes. Keep this app installed while reviewing Account help.</Text>
