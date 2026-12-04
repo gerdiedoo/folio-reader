@@ -1,3 +1,5 @@
+import { browseLanguage, languageMatches } from './browseFilters';
+import type { DiscoverySort } from './openLibraryMetadata';
 import type { CatalogBook, CatalogPage, CatalogSource, CatalogSort } from './catalog';
 import type { CatalogAccess } from './extraCatalog';
 import { catalogCancelled, CatalogError } from './catalogRequest';
@@ -13,7 +15,7 @@ export interface SourceAvailability {
   message?: string;
 }
 interface Dependencies {
-  search(opts: { source?: CatalogSource; query?: string; topic?: string; page?: number; sort?: CatalogSort; googleBooksKey?: string | null }, signal?: AbortSignal): Promise<CatalogPage>;
+  search(opts: { source?: CatalogSource; query?: string; topic?: string; page?: number; sort?: CatalogSort; language?: string; googleBooksKey?: string | null }, signal?: AbortSignal): Promise<CatalogPage>;
   details(book: CatalogBook, signal?: AbortSignal, access?: CatalogAccess): Promise<CatalogBook>;
   links(book: CatalogBook, signal?: AbortSignal, access?: CatalogAccess): Promise<string[]>;
   metadata?: (url: string, signal?: AbortSignal) => Promise<unknown>;
@@ -22,13 +24,14 @@ interface Dependencies {
 export function createDiscoveryCatalog(deps: Dependencies) {
   const metadata = deps.metadata ?? requestOpenLibrary;
   return {
-    async search(opts: { source?: DiscoveryFilter; query?: string; topic?: string; page?: number; sort?: CatalogSort; googleBooksKey?: string | null; cache?: DiscoveryPageCache; onCached?: (page: CatalogPage) => void }, signal?: AbortSignal): Promise<CatalogPage> {
+    async search(opts: { source?: DiscoveryFilter; query?: string; topic?: string; page?: number; sort?: DiscoverySort; language?: string; googleBooksKey?: string | null; cache?: DiscoveryPageCache; onCached?: (page: CatalogPage) => void }, signal?: AbortSignal): Promise<CatalogPage> {
       if (signal?.aborted) throw catalogCancelled();
       const page = Number.isSafeInteger(opts.page) && opts.page! > 0 ? opts.page! : 1;
+      const language = browseLanguage(opts.language ?? 'any');
       if (!opts.source || opts.source === 'all') {
         const landing = isDiscoveryLanding(opts.query ?? '', opts.topic ?? '', opts.sort);
-        const url = landing ? discoveryLandingUrl(page) : discoverySearchUrl(opts.query ?? '', opts.topic ?? '', page, opts.sort);
-        const saved = await opts.cache?.read(url).catch(() => undefined);
+        const url = landing ? discoveryLandingUrl(page) : discoverySearchUrl(opts.query ?? '', opts.topic ?? '', page, opts.sort, language);
+        const saved = await opts.cache?.read(url, language).catch(() => undefined);
         if (signal?.aborted) throw catalogCancelled();
         if (saved) opts.onCached?.({ ...saved.page, noticeKind: 'info', notice: 'Showing saved Open Library results while checking for updates…' });
         try {
@@ -42,8 +45,11 @@ export function createDiscoveryCatalog(deps: Dependencies) {
             value = await metadata(discoveryLandingUrl(page, 'daily'), signal);
           }
           if (signal?.aborted) throw catalogCancelled();
-          const result = landing ? parseDiscoveryLanding(value) : parseDiscoveryPage(value, page);
-          void opts.cache?.write(url, result).catch(() => undefined);
+          const parsed = landing ? parseDiscoveryLanding(value) : parseDiscoveryPage(value, page);
+          // Trending is a small feed, not a language-filtered search endpoint.
+          // Filter its real page and retain its cursor so Load more can continue.
+          const result = landing && language !== 'any' ? { ...parsed, books: parsed.books.filter(book => languageMatches(book, language)) } : parsed;
+          void opts.cache?.write(url, result, language).catch(() => undefined);
           return result;
         } catch (error) {
           if (signal?.aborted) throw catalogCancelled();
@@ -51,7 +57,7 @@ export function createDiscoveryCatalog(deps: Dependencies) {
           throw error;
         }
       }
-      const provider = await deps.search({ ...opts, source: opts.source, page }, signal);
+      const provider = await deps.search({ ...opts, sort: opts.sort === 'most-popular' ? 'popular' : opts.sort, language, source: opts.source, page }, signal);
       if (signal?.aborted) throw catalogCancelled();
       const matches: CatalogBook[] = [];
       let metadataFailed = false;

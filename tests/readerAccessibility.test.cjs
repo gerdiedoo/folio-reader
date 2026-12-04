@@ -3512,3 +3512,23 @@ test('a missing-file book already in the library retains its ordinary removal fl
  let root=f.render();assert.equal(labelled(root,'Reading text unavailable').disabled,true);
  labelled(root,'Manage removal of Cloud').onPress();root=f.render();const dialog=elements(root).find(node=>node.props?.title==='Cloud'&&node.props.onRemove);await dialog.props.onRemove();assert.equal(removed,'Cloud');f.h.unmount();
 });
+
+test('Browse defaults to English and offers Most popular without replacing the existing trending option',async()=>{
+ const f=catalogHarness();f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.language,'en');assert.equal(labelled(root,'Choose book language').accessibilityValue.text,'English');
+ labelled(root,'Sort books').onPress();root=f.render();assert.ok(labelled(root,'Sort books by Trending now'));labelled(root,'Sort books by Most popular').onPress();f.render();await flushNative();root=f.render();
+ assert.equal(f.calls.searches.at(-1).opts.sort,'most-popular');assert.equal(f.calls.searches.at(-1).opts.language,'en');assert.equal(labelled(root,'Sort books').accessibilityValue.text,'Most popular');f.h.unmount();
+});
+test('language changes cancel older results, reset pagination, retain search and carry into later pages',async()=>{
+ const f=catalogHarness({search:async()=>({books:[{id:'openlibrary-OL1W',source:'openlibrary',catalogKind:'work',title:'Book',author:'Author'}],hasMore:true,total:100})});f.render();await flushNative();let root=f.render();
+ labelled(root,'Search books by title or author').onChangeText('shelley');f.render();fireNativeTimer(f.h,450);f.render();await flushNative();root=f.render();const old=f.calls.searches.at(-1);
+ labelled(root,'Choose book language').onPress();root=f.render();assert.equal(labelled(root,'Book language: English').accessibilityState.selected,true);labelled(root,'Book language: French').onPress();f.render();await flushNative();root=f.render();
+ assert.equal(old.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.language,'fr');assert.equal(f.calls.searches.at(-1).opts.page,1);assert.equal(f.calls.searches.at(-1).opts.query,'shelley');assert.equal(labelled(root,'Choose book language').accessibilityValue.text,'French');
+ await freeBookList(root).onEndReached();await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.page,2);assert.equal(f.calls.searches.at(-1).opts.language,'fr');
+ labelled(root,'Choose book language').onPress();root=f.render();labelled(root,'Book language: Any language').onPress();f.render();await flushNative();root=f.render();assert.equal(f.calls.searches.at(-1).opts.language,'any');assert.equal(labelled(root,'Search books by title or author').value,'shelley');f.h.unmount();
+});
+
+test('book details initially prefer the Browse language over an older saved EPUB preference',async()=>{
+ const editions=[{id:'standard-es',source:'standard',title:'A Book',author:'An Author',languages:['es']},{id:'standard-en',source:'standard',title:'A Book',author:'An Author',languages:['en']}];
+ const f=epubSourcesHarness(async(_book,source)=>({source,state:source==='standard'?'available':'not-found',editions:source==='standard'?editions:[]}),{preferredLanguage:'en',storage:{loadJSONStrict:async()=> 'es'}});
+ f.render();await flushNative();let root=f.render();labelled(root,'Download A Book from standard, edition 1').onPress();assert.equal(f.gets[0].id,'standard-en');f.h.unmount();
+});

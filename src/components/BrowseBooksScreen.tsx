@@ -1,3 +1,4 @@
+import { BROWSE_LANGUAGES, languageLabel, languageMatches } from '../lib/browseFilters';
 import { ALL_EPUB_SOURCES, sourceEnabled, type EpubSourceControls } from '../lib/epubSourcePreferences';
 import { checkedBooks } from '../lib/checkedEditions';
 import type { DownloadControls } from './DownloadQueue';
@@ -8,7 +9,6 @@ import { AppPalette, useAppTheme } from '../AppTheme';
 import { useReducedMotion } from '../MotionPreferences';
 import {
   CatalogBook,
-  CatalogSort,
   CATALOG_SOURCES,
   deleteDownloaded,
   downloadEpub,
@@ -32,6 +32,7 @@ import { ProgressBar } from './ui/ProgressBar';
 import { GoogleBooksSetup } from './GoogleBooksSetup';
 import { googleBooksKeyStore } from '../lib/googleBooksKeyNative';
 import type { DiscoveryFilter } from '../lib/discoveryCatalog';
+import type { DiscoverySort } from '../lib/openLibraryMetadata';
 import { mergeDiscoveryBooks } from '../lib/openLibraryMetadata';
 import { EpubSources, EPUB_SOURCES } from './EpubSources';
 import { createDiscoveryPageCache } from '../lib/discoveryPageCache';
@@ -59,10 +60,11 @@ interface Props {
 
 type RowStatus = 'get' | 'downloading' | 'preparing' | 'added';
 type BrowseViewMode = 'grid' | 'list';
-type BrowseSort = 'popularity' | 'title' | 'releaseDate' | 'author';
+type BrowseSort = 'mostPopular' | 'popularity' | 'title' | 'releaseDate' | 'author';
 
 const SORT_OPTIONS: { id: BrowseSort; label: string }[] = [
   { id: 'popularity', label: 'Popularity' },
+  { id: 'mostPopular', label: 'Most popular' },
   { id: 'title', label: 'Title' },
   { id: 'releaseDate', label: 'Newest added' },
   { id: 'author', label: 'Author' },
@@ -215,7 +217,8 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const [query, setQuery] = useState('');
   const [topicId, setTopicId] = useState('popular');
   const [sortBy, setSortBy] = useState<BrowseSort>('popularity');
-  const [choiceMenu, setChoiceMenu] = useState<'subject' | 'sort' | null>(null);
+  const [language, setLanguage] = useState('en');
+  const [choiceMenu, setChoiceMenu] = useState<'subject' | 'sort' | 'language' | null>(null);
   const discoveryCache = useMemo(() => createDiscoveryPageCache(storage), [storage]);
   const [items, setItems] = useState<CatalogBook[]>([]);
   const [page, setPage] = useState(1);
@@ -281,9 +284,9 @@ export const BrowseBooksScreen: React.FC<Props> = ({
 
   // searching ignores the topic chip (the two filters together would be confusing)
   const effectiveTopic = query ? '' : TOPICS.find((t) => t.id === topicId)?.topic ?? '';
-  const catalogSort: CatalogSort = sortBy === 'releaseDate' ? 'descending' : 'popular';
+  const catalogSort: DiscoverySort = sortBy === 'releaseDate' ? 'descending' : sortBy === 'mostPopular' ? 'most-popular' : 'popular';
   const sortedItems = useMemo(() => {
-    if (sortBy === 'popularity' || sortBy === 'releaseDate') return items;
+    if (sortBy === 'popularity' || sortBy === 'mostPopular' || sortBy === 'releaseDate') return items;
     return [...items].sort((a, b) => {
       const primary = sortBy === 'title'
         ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
@@ -317,14 +320,14 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setPage(1);
     setHasMore(false);
     if (checkedOnly) {
-      void checkedBooks(storage, Date.now(), sources.enabled).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('EPUBs checked in the last 24 hours on this device. Availability is rechecked in details.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
+      void checkedBooks(storage, Date.now(), sources.enabled).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => language === 'any' || book.epubEditions?.some(edition => languageMatches(edition, language))).filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('EPUBs checked in the last 24 hours on this device. Availability is rechecked in details.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
       return () => ctrl.abort();
     }
     if (source === 'google' && (sourceKeyLoading || !sourceGoogleKey)) {
       setLoading(sourceKeyLoading);
       return () => ctrl.abort();
     }
-    searchCatalog({ query, topic: effectiveTopic, page: 1, sort: catalogSort, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache,
+    searchCatalog({ query, topic: effectiveTopic, page: 1, sort: catalogSort, language, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache,
       onCached: cached => {
         if (!alive.current || ctrl.signal.aborted || gen !== generation.current) return;
         setItems(cached.books); setHasMore(cached.hasMore); setTotal(cached.total); setCollection(cached.collection); setNotice(cached.notice ?? null); setNoticeKind(cached.noticeKind); setLoading(false);
@@ -352,7 +355,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       moreRequest.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly, checkedSourcesKey]);
+  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly, checkedSourcesKey, language]);
 
   // debounce the search box
   useEffect(() => {
@@ -373,7 +376,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const res = await searchCatalog({ query, topic: effectiveTopic, page: page + 1, sort: catalogSort, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache }, ctrl.signal);
+      const res = await searchCatalog({ query, topic: effectiveTopic, page: page + 1, sort: catalogSort, language, source, googleBooksKey: sourceGoogleKey, cache: discoveryCache }, ctrl.signal);
       if (!alive.current || ctrl.signal.aborted || gen !== generation.current) return;
       setItems((prev) => {
         return mergeDiscoveryBooks(prev, res.books);
@@ -392,7 +395,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         setLoadingMore(false);
       }
     }
-  }, [loading, loadingMore, hasMore, error, query, effectiveTopic, catalogSort, source, sourceGoogleKey, page, showToast, discoveryCache]);
+  }, [loading, loadingMore, hasMore, error, query, effectiveTopic, catalogSort, source, sourceGoogleKey, page, showToast, discoveryCache, language]);
 
   // ---- download + import ----
   const downloadAndImport = async (item: CatalogBook) => {
@@ -534,22 +537,22 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       <Icon name="search" size={40} color={palette.secondaryFixedDim} />
       <Text style={styles.stateTitle}>No books found</Text>
       <Text style={styles.stateBody}>
-        {checkedOnly ? 'Open book details to check EPUB sources. Available matches are kept here for 24 hours.' : hasMore && source !== 'all' ? 'No EPUB listings on this page. Load more to check the next results, or try another search.' : `${query ? `Nothing matched “${query}”. ` : ''}Try an author’s name or a word from the title.`}
+        {checkedOnly ? 'Open book details to check EPUB sources. Available matches are kept here for 24 hours.' : hasMore && source !== 'all' ? 'No EPUB listings on this page. Load more to check the next results, or try another search.' : `${query ? `Nothing matched “${query}”. ` : ''}Try an author’s name, a word from the title, or another language.`}
       </Text>
     </View>
   );
 
   const newestSources = ['all', 'gutenberg', 'standard', 'archive', 'google'];
-  const sortOptions = SORT_OPTIONS.filter(option => option.id !== 'releaseDate' || newestSources.includes(source)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: checkedOnly ? 'Recently checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending now' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
+  const sortOptions = SORT_OPTIONS.filter(option => (option.id !== 'releaseDate' || newestSources.includes(source)) && (option.id !== 'mostPopular' || source === 'all' && !checkedOnly)).map(option => option.id === 'popularity' && !['gutenberg', 'standard', 'archive'].includes(source) ? { ...option, label: checkedOnly ? 'Recently checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Most editions' : 'Trending now' : 'Source order' } : option.id === 'releaseDate' && source === 'all' ? { ...option, label: 'Newest published' } : option);
   const currentSortLabel = sortOptions.find(option => option.id === sortBy)?.label ?? 'Relevance';
-  const shortSortLabel = sortBy === 'releaseDate' ? 'Newest' : sortBy === 'popularity' ? checkedOnly ? 'Checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Browse' : 'Trending' : ['gutenberg', 'standard', 'archive'].includes(source) ? 'Popular' : 'Default' : currentSortLabel;
+  const shortSortLabel = sortBy === 'mostPopular' ? 'Popular' : sortBy === 'releaseDate' ? 'Newest' : sortBy === 'popularity' ? checkedOnly ? 'Checked' : source === 'all' ? query ? 'Relevance' : effectiveTopic ? 'Browse' : 'Trending' : ['gutenberg', 'standard', 'archive'].includes(source) ? 'Popular' : 'Default' : currentSortLabel;
   const currentSubjectLabel = query || topicId === 'popular' ? 'All subjects' : topicLabel;
   const browserHeader = <View style={styles.browserControls}>
     <View>
       <ScrollView horizontal accessibilityLabel="EPUB source filters" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
         {renderShelfChip(palette, 'All books', source === 'all' && !checkedOnly, () => { setCheckedOnly(false); setSource('all'); })}
-        {renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); }, !checkedEnabled)}
-        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => { setCheckedOnly(false); setSource(item.id); if (sortBy === 'releaseDate' && !newestSources.includes(item.id)) setSortBy('popularity'); }, !sourceEnabled(sources, item.id)))}
+        {renderShelfChip(palette, 'Checked EPUBs', checkedOnly, () => { setCheckedOnly(true); setSource('all'); if (sortBy === 'mostPopular') setSortBy('popularity'); }, !checkedEnabled)}
+        {EPUB_SOURCES.map(item => renderShelfChip(palette, item.label, source === item.id, () => { setCheckedOnly(false); setSource(item.id); if (sortBy === 'mostPopular' || sortBy === 'releaseDate' && !newestSources.includes(item.id)) setSortBy('popularity'); }, !sourceEnabled(sources, item.id)))}
       </ScrollView>
       {source === 'google' && <Pressable onPress={() => setKeySetupOpen(true)} disabled={!downloads && !!active}
         accessibilityRole="button" accessibilityLabel="Google Books setup" accessibilityState={{ disabled: !!active }} style={styles.smallAction}>
@@ -561,12 +564,16 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       <Pressable onPress={() => setChoiceMenu('subject')} accessibilityRole="button" accessibilityLabel="Choose book subjects" accessibilityValue={{ text: currentSubjectLabel }} accessibilityState={{ expanded: choiceMenu === 'subject' }} style={[styles.menuTarget, fontScale > 1.25 && styles.menuTargetLarge]}>
         <View pointerEvents="none" style={styles.menuFace}><Text numberOfLines={1} style={styles.menuText}>{currentSubjectLabel}</Text><Icon name="expand_more" size={16} color={palette.muted} /></View>
       </Pressable>
+      <Pressable onPress={() => setChoiceMenu('language')} accessibilityRole="button" accessibilityLabel="Choose book language" accessibilityValue={{ text: languageLabel(language) }} accessibilityState={{ expanded: choiceMenu === 'language' }} style={[styles.menuTarget, fontScale > 1.25 && styles.menuTargetLarge]}>
+        <View pointerEvents="none" style={styles.menuFace}><Text numberOfLines={1} style={styles.menuText}>{language === 'any' ? 'Any language' : languageLabel(language)}</Text><Icon name="expand_more" size={16} color={palette.muted} /></View>
+      </Pressable>
       <Pressable onPress={() => setChoiceMenu('sort')} accessibilityRole="button" accessibilityLabel="Sort books" accessibilityValue={{ text: currentSortLabel }} accessibilityState={{ expanded: choiceMenu === 'sort' }} style={[styles.menuTarget, fontScale > 1.25 && styles.menuTargetLarge]}>
         <View pointerEvents="none" style={styles.menuFace}><Icon name="sort" size={15} color={palette.primary} /><Text numberOfLines={1} style={styles.menuText}>{shortSortLabel}</Text></View>
       </Pressable>
       {renderShelfViewOptions(palette, viewMode, gridColumns, onViewModeChange, onGridColumnsChange)}
     </View>
     {viewMode === 'grid' && columns !== gridColumns && <Text style={styles.sortNote}>Using {columns} {columns === 1 ? 'column' : 'columns'} to keep this layout readable.</Text>}
+    {sortBy === 'mostPopular' && <Text style={styles.sortNote}>Ranked by Open Library reading-list activity.</Text>}
     {(sortBy === 'title' || sortBy === 'author') && <Text style={styles.sortNote}>Sorting the loaded books.</Text>}
     {sortBy === 'releaseDate' && source === 'gutenberg' ? (
       <Text style={styles.sortNote}>Approximate order of addition, based on Gutenberg ID.</Text>
@@ -579,7 +586,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     <View style={styles.countRow}>
       {!loading && !error && items.length > 0 ? (
         <Text style={styles.count}>
-          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : collection === 'trending' ? 'Trending books' : topicId === 'popular' ? 'All subjects' : topicLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
+          {checkedOnly ? 'Checked EPUBs' : query ? `Results for “${query}”` : sortBy === 'mostPopular' ? 'Most popular books' : collection === 'trending' ? 'Trending books' : topicId === 'popular' ? 'All subjects' : topicLabel} · {total === null ? `${items.length} ${items.length === 1 ? 'book' : 'books'} loaded` : `${total.toLocaleString()} books`}
         </Text>
       ) : <View style={{ flex: 1 }} />}
     </View>
@@ -719,7 +726,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               </Pressable>
             </View>}
           </View>
-          {detailBook.catalogKind === 'work' && <EpubSources sourceSettings={sourceSettings} storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
+          {detailBook.catalogKind === 'work' && <EpubSources preferredLanguage={language} sourceSettings={sourceSettings} storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
             disabled={!downloads && !!active} activeId={active?.id} errors={downloadErrors} />}
           <ExternalBookSearch key={detailBook.id} book={detailBook} storage={storage} />
           {!!detailBook.languages?.length && <View style={styles.detailsSection}>
@@ -731,11 +738,14 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           {detailBook.downloads > 0 && <Text style={styles.rowMeta}>{detailBook.downloads.toLocaleString()} downloads from this source</Text>}
         </ScrollView>}
         </View>
-        {choiceMenu && <ModalShell onClose={() => setChoiceMenu(null)} align="bottom" cardStyle={{ height: Math.min(height * 0.75, 96 + (choiceMenu === 'subject' ? TOPICS.length : sortOptions.length) * 56 * fontScale) }}>
+        {choiceMenu && <ModalShell onClose={() => setChoiceMenu(null)} align="bottom" cardStyle={{ height: Math.min(height * 0.75, 96 + (choiceMenu === 'subject' ? TOPICS.length : choiceMenu === 'language' ? BROWSE_LANGUAGES.length : sortOptions.length) * 56 * fontScale) }}>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.choiceBody}>
-            <View style={styles.choiceHeading}><Text accessibilityRole="header" style={styles.detailsSectionTitle}>{choiceMenu === 'subject' ? 'Book subjects' : 'Sort books'}</Text><Pressable onPress={() => setChoiceMenu(null)} accessibilityRole="button" accessibilityLabel="Close book filters" style={styles.smallAction}><Icon name="close" size={20} color={palette.onSurface} /></Pressable></View>
+            <View style={styles.choiceHeading}><Text accessibilityRole="header" style={styles.detailsSectionTitle}>{choiceMenu === 'subject' ? 'Book subjects' : choiceMenu === 'language' ? 'Book language' : 'Sort books'}</Text><Pressable onPress={() => setChoiceMenu(null)} accessibilityRole="button" accessibilityLabel="Close book filters" style={styles.smallAction}><Icon name="close" size={20} color={palette.onSurface} /></Pressable></View>
+            {choiceMenu === 'language' && <Text style={styles.sortNote}>Books may have several translations. Check the EPUB language in details. Any language also includes unlabelled books.</Text>}
             {choiceMenu === 'subject' ? TOPICS.map(topic => <Pressable key={topic.id} onPress={() => { setQueryInput(''); setQuery(''); setTopicId(topic.id); setChoiceMenu(null); }} accessibilityRole="button" accessibilityLabel={topic.id === 'popular' ? 'All subjects' : topic.label} accessibilityState={{ selected: !query && topicId === topic.id }} style={styles.choiceOption}>
               <Text style={styles.choiceText}>{topic.id === 'popular' ? 'All subjects' : topic.label}</Text>{!query && topicId === topic.id && <Icon name="check" size={18} color={palette.primary} />}
+            </Pressable>) : choiceMenu === 'language' ? BROWSE_LANGUAGES.map(option => <Pressable key={option.id} onPress={() => { setLanguage(option.id); setChoiceMenu(null); }} accessibilityRole="button" accessibilityLabel={`Book language: ${option.label}`} accessibilityState={{ selected: language === option.id }} style={styles.choiceOption}>
+              <Text style={styles.choiceText}>{option.label}</Text>{language === option.id && <Icon name="check" size={18} color={palette.primary} />}
             </Pressable>) : sortOptions.map(option => <Pressable key={option.id} onPress={() => { setSortBy(option.id); setChoiceMenu(null); }} accessibilityRole="button" accessibilityLabel={`Sort books by ${option.label}`} accessibilityState={{ selected: sortBy === option.id }} style={styles.choiceOption}>
               <Text style={styles.choiceText}>{option.label}</Text>{sortBy === option.id && <Icon name="check" size={18} color={palette.primary} />}
             </Pressable>)}
@@ -825,7 +835,7 @@ const createStyles = (p: AppPalette) =>
     searchInput: { flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 6, fontFamily: F.sans, fontSize: 14, color: p.onSurface },
     chipRow: { ...shelfStyles.chipRow },
     browserControls: { gap: 0, paddingBottom: 4 },
-    controlRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    controlRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
     controlRowLarge: { flexWrap: 'wrap' },
     menuTarget: { flex: 1, minWidth: 68, minHeight: 48, justifyContent: 'center' },
     menuTargetLarge: { flexBasis: '44%', flexGrow: 1 },

@@ -51,3 +51,11 @@ test('the trending landing page has its own durable cache key and retains its co
  assert.equal(saved.page.collection,'trending');assert.equal(saved.page.total,null);assert.equal(saved.page.books[0].id,'openlibrary-OL1W');
  assert.equal(await reopened.read(discoverySearchUrl('','',1)),undefined);assert.equal(await reopened.read('https://openlibrary.org/trending/now.json?limit=18&page=2'),undefined);
 });
+
+test('English, other languages and unrestricted trending caches cannot replace each other',async()=>{
+ const f=fixture(),url='https://openlibrary.org/trending/now.json?limit=18&page=1';
+ const en=page(),fr=page(),any=page();en.books[0].title='English book';fr.books[0].title='French book';any.books[0].title='Any book';
+ await f.cache.write(url,en,'en');await f.cache.write(url,fr,'fr');await f.cache.write(url,any);
+ assert.equal((await f.cache.read(url,'eng')).page.books[0].title,'English book');assert.equal((await f.cache.read(url,'fre')).page.books[0].title,'French book');assert.equal((await f.cache.read(url)).page.books[0].title,'Any book');
+ const popular=discoverySearchUrl('','',1,'most-popular','en');await f.cache.write(popular,en,'en');assert.ok(await f.cache.read(popular,'en'));assert.equal(await f.cache.read(discoverySearchUrl('','',1,'most-popular','fr'),'fr'),undefined);
+});

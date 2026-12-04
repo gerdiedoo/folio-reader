@@ -14,6 +14,7 @@ import { Icon } from './ui/Icon';
 export const EPUB_SOURCES = CATALOG_SOURCES.filter(item => item.id !== 'openlibrary') as (typeof CATALOG_SOURCES[number] & { id: SourceAvailability['source'] })[];
 type SourceRow = SourceAvailability | { source: SourceAvailability['source']; state: 'checking'; editions: CatalogBook[] };
 interface Props {
+  preferredLanguage?: string;
   sourceSettings?: EpubSourceSelection & { retry?: () => void };
   book: CatalogBook;
   storage?: LocalStore;
@@ -27,13 +28,13 @@ interface Props {
 }
 
 /** Each provider can finish/fail independently. Metadata is not an EPUB promise. */
-export function EpubSources({ sourceSettings = ALL_EPUB_SOURCES, storage, book, googleKey, keyLoading, onSetupGoogle, onGet, disabled, activeId, errors }: Props) {
+export function EpubSources({ preferredLanguage, sourceSettings = ALL_EPUB_SOURCES, storage, book, googleKey, keyLoading, onSetupGoogle, onGet, disabled, activeId, errors }: Props) {
   const palette = useAppTheme(), styles = useMemo(() => createStyles(palette), [palette]);
   const enabledKey = sourceSettings.enabled.join(',');
   const googleEnabled = sourceEnabled(sourceSettings, 'google');
   const effectiveGoogleKey = googleEnabled ? googleKey : null, effectiveKeyLoading = googleEnabled && keyLoading;
-  const [language, setLanguage] = useState('any');
-  useEffect(() => { let active = true; void storage?.loadJSONStrict<string>('epubLanguage').then(value => { if (active && value) setLanguage(epubLanguage(value)); }).catch(() => {}); return () => { active = false; }; }, [storage]);
+  const [language, setLanguage] = useState(preferredLanguage ?? 'any');
+  useEffect(() => { if (preferredLanguage !== undefined) { setLanguage(epubLanguage(preferredLanguage)); return; } let active = true; void storage?.loadJSONStrict<string>('epubLanguage').then(value => { if (active && value) setLanguage(epubLanguage(value)); }).catch(() => {}); return () => { active = false; }; }, [storage, preferredLanguage]);
   const [rows, setRows] = useState<SourceRow[]>([]);
   const [expanded, setExpanded] = useState<string[]>([]);
   const retry = useRef<(source: SourceAvailability['source'], deep?: boolean) => void>(() => {});

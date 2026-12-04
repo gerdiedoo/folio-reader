@@ -1,8 +1,9 @@
+import { languageIso, languageLabel, browseLanguage } from './browseFilters';
 import { parse } from 'node-html-parser';
 import type { CatalogBook, CatalogPage, CatalogSource, CatalogSort } from './catalog';
 
 export const CATALOG_SOURCES: { id: CatalogSource; label: string; description: string }[] = [
-  { id: 'gutenberg', label: 'Project Gutenberg', description: 'Public-domain classics · English EPUBs' },
+  { id: 'gutenberg', label: 'Project Gutenberg', description: 'Public-domain classics · multilingual EPUBs' },
   { id: 'standard', label: 'Standard Ebooks', description: 'Carefully edited classics with illustrated covers' },
   { id: 'archive', label: 'Internet Archive', description: 'Unrestricted EPUBs from editions dated before 1931' },
   { id: 'openlibrary', label: 'Open Library', description: 'Public-access books · EPUBs checked with Internet Archive' },
@@ -66,7 +67,7 @@ export function parseStandardPage(html: string): CatalogPage {
     books.push({ id: `standard-${new URL(url).pathname.slice(8).replace(/\//g, '--')}`, source: 'standard', title,
       author: row.querySelectorAll('.author').map(node => text(node.textContent)).filter(Boolean).join(', ') || 'Unknown Author',
       coverUrl: sourceUrl(row.querySelector('img')?.getAttribute('src'), ['standardebooks.org'], url),
-      epubUrl: '', detailUrl: url, downloads: 0, subjects: [] });
+      epubUrl: '', detailUrl: url, downloads: 0, subjects: [], languages: ['en'] });
   }
   if (container.querySelectorAll('li[typeof="schema:Book"]').length && !books.length && !container.querySelector('.placeholder-cover')) throw Error('unreadable');
   return { books, hasMore: Boolean(root.querySelector('nav.pagination a[rel="next"][href]')), total: null };
@@ -77,12 +78,14 @@ export function standardEpubLinks(html: string, detailUrl: string): string[] {
     .filter(url => url && /\.epub(?:\?|$)/.test(url) && !/\.kepub\.epub/.test(url))
     .map(value => { const url = new URL(value); url.searchParams.set('source', 'download'); return url.href; }))].slice(0, 2);
 }
-export function archiveSearchUrl(query: string, topic: string, page: number, sort: CatalogSort): string {
+export function archiveSearchUrl(query: string, topic: string, page: number, sort: CatalogSort, language?: string): string {
   // Keep user text literal inside the Archive query language.
   const terms = [query, topic].filter(Boolean).join(' ').replace(/["\\]/g, ' ').trim();
-  const q = 'mediatype:texts AND format:EPUB AND access-restricted-item:false AND year:[* TO 1930]' + (terms ? ` AND (title:"${terms}" OR creator:"${terms}" OR subject:"${terms}")` : '');
+  let q = 'mediatype:texts AND format:EPUB AND access-restricted-item:false AND year:[* TO 1930]' + (terms ? ` AND (title:"${terms}" OR creator:"${terms}" OR subject:"${terms}")` : '');
+  const code = browseLanguage(language ?? 'any');
+  if (code !== 'any') q += ` AND (language:"${code}" OR language:"${languageIso(code)}" OR language:"${languageLabel(code)}")`;
   const params = new URLSearchParams({ q, output: 'json', rows: '24', page: String(page), 'sort[]': sort === 'descending' ? 'addeddate desc' : 'downloads desc' });
-  for (const field of ['identifier', 'title', 'creator', 'downloads']) params.append('fl[]', field);
+  for (const field of ['identifier', 'title', 'creator', 'downloads', 'language']) params.append('fl[]', field);
   return `https://archive.org/advancedsearch.php?${params}`;
 }
 export function parseArchivePage(value: unknown, page: number): CatalogPage {
@@ -92,7 +95,7 @@ export function parseArchivePage(value: unknown, page: number): CatalogPage {
     if (!record(doc) || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$/.test(text(doc.identifier)) || !text(doc.title)) continue;
     const id = text(doc.identifier);
     books.push({ id: `archive-${id}`, source: 'archive', title: text(doc.title), author: firstText(doc.creator) || 'Unknown Author', coverUrl: `https://archive.org/services/img/${encodeURIComponent(id)}`,
-      epubUrl: '', detailUrl: `https://archive.org/metadata/${encodeURIComponent(id)}`, downloads: typeof doc.downloads === 'number' && Number.isFinite(doc.downloads) ? Math.max(0, doc.downloads) : 0, subjects: [] });
+      epubUrl: '', detailUrl: `https://archive.org/metadata/${encodeURIComponent(id)}`, downloads: typeof doc.downloads === 'number' && Number.isFinite(doc.downloads) ? Math.max(0, doc.downloads) : 0, subjects: [], languages: (Array.isArray(doc.language) ? doc.language : typeof doc.language === 'string' ? [doc.language] : []).filter((value): value is string => typeof value === 'string').map(browseLanguage).filter(code => code !== 'any') });
   }
   if (value.response.docs.length && !books.length) throw Error('unreadable');
   return { books, hasMore: page * 24 < value.response.numFound, total: value.response.numFound };

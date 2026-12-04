@@ -1,3 +1,4 @@
+import { languageMatches, languageIso } from './browseFilters';
 import type { CatalogBook, CatalogPage, CatalogSource, CatalogSort } from './catalog';
 import { archiveEpubLinks, sourceUrl, record } from './catalogProviders';
 import { archiveBookDetails } from './catalogDetails';
@@ -5,7 +6,7 @@ import { CatalogError, catalogCancelled, catalogRequest } from './catalogRequest
 import { FEEDBOOKS_HOSTS, PAGE_SIZE, REPOSITORIES, feedXml, feedbooksPage, googleBook, googlePage, list, oapenHandle, openLibraryPage, repositoryBook, repositoryEpubs, repositoryItems, text, validId, wikiEpub, wikiPage } from './extraCatalogProviders';
 
 export type ExtraSource = Exclude<CatalogSource, 'gutenberg' | 'standard' | 'archive'>;
-export interface CatalogAccess { googleBooksKey?: string | null }
+export interface CatalogAccess { googleBooksKey?: string | null; language?: string }
 export const extraSource = (source: CatalogSource): source is ExtraSource => ['openlibrary', 'google', 'oapen', 'doab', 'wikisource', 'feedbooks'].includes(source);
 const googleKey = (access: CatalogAccess) => {
   const key = access.googleBooksKey?.trim();
@@ -150,17 +151,20 @@ export async function searchExtraCatalog(source: ExtraSource, query: string, top
   const terms = [query, topic].filter(Boolean).join(' ');
   if (source === 'openlibrary') {
     const literal = terms.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
-    const params = new URLSearchParams({ q: `${literal ? `(${literal}) AND ` : ''}ebook_access:public AND public_scan_b:true`, ebook_access: 'public', public_scan_b: 'true', fields: 'key,title,author_name,ia,public_scan_b,ebook_access,cover_i', limit: String(PAGE_SIZE), page: String(page) });
+    const params = new URLSearchParams({ q: `${literal ? `(${literal}) AND ` : ''}ebook_access:public AND public_scan_b:true`, ebook_access: 'public', public_scan_b: 'true', fields: 'key,title,author_name,ia,public_scan_b,ebook_access,cover_i,language', limit: String(PAGE_SIZE), page: String(page) });
+    if (languageIso(access.language ?? 'any')) params.set('language', languageIso(access.language!));
     if (sort === 'descending') params.set('sort', 'new');
     return openLibraryPage(await json(`https://openlibrary.org/search.json?${params}`, signal), page);
   }
   if (source === 'google') {
     const params = new URLSearchParams({ q: terms || 'subject:fiction', filter: 'free-ebooks', download: 'epub', printType: 'books', maxResults: String(PAGE_SIZE), startIndex: String((page - 1) * PAGE_SIZE), orderBy: sort === 'descending' ? 'newest' : 'relevance' });
+    if (access.language && access.language !== 'any') params.set('langRestrict', access.language);
     return googlePage(await json(googleUrl(`volumes?${params}`, access), signal), page);
   }
-  if (source === 'oapen' || source === 'doab') return repositorySearch(source, terms, page, signal);
+  if (source === 'oapen' || source === 'doab') { const result = await repositorySearch(source, terms, page, signal); return !access.language || access.language === 'any' ? result : { ...result, books: result.books.filter(book => languageMatches(book, access.language!)) }; }
   if (source === 'wikisource') return wikiPage(await json(wikiQuery({ generator: 'search', gsrnamespace: '0', gsrlimit: String(PAGE_SIZE), gsroffset: String((page - 1) * PAGE_SIZE), gsrsearch: terms || 'incategory:"Featured texts"' }), signal));
-  return feedbooksSearch(terms, page, signal);
+  const result = await feedbooksSearch(terms, page, signal);
+  return !access.language || access.language === 'any' ? result : { ...result, total: null, books: result.books.filter(book => languageMatches(book, access.language!)) };
 }
 
 export async function extraBookDetails(book: CatalogBook, access: CatalogAccess, signal?: AbortSignal): Promise<CatalogBook> {
