@@ -37,6 +37,7 @@ works in Expo Go; no custom native code.
 
 8. Apply the [reader profiles migration](supabase/migrations/202612040004_reader_profiles.sql) after the Community and list passages migrations. **Profile** shows followers, following, lists, published notes, liked books and reviews. Readers can publish or clear a current-book status. **Profile → Settings → Library** controls the Today’s reading and Continue reading cards.
 9. Apply the [threaded comments migration](supabase/migrations/202612050001_threaded_comments.sql) to enable replies on reader lists. Existing comments start as top-level comments. Removing a parent returns its direct replies to the top level of the same list.
+10. Apply the [editable profiles and lists migration](supabase/migrations/202612050002_profile_editable_lists.sql) after the threaded comments migration. Existing lists keep their visibility. New lists default to private in the app. Anyone signed in can see public lists and profile pictures.
 
 ## What changed from the web version
 

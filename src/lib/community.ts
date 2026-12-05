@@ -1,8 +1,8 @@
 import { supabase } from './supabase';
 import type { SharedBook } from './communityBooks';
 
-export interface Reader { user_id: string; handle: string; share_readlist: boolean }
-export interface ReadingList { id: string; user_id: string; name: string; reader_list_books: SharedBook[]; reader_profiles: { handle: string } }
+export interface Reader { user_id: string; handle: string; share_readlist: boolean; avatar?: string | null }
+export interface ReadingList { id: string; user_id: string; name: string; is_public?: boolean; reader_list_books: SharedBook[]; reader_profiles: { handle: string } }
 export interface PublicReview extends SharedBook { handle: string; rating: number | null; body: string }
 export interface Review extends SharedBook { user_id: string; rating: number | null; body: string; reader_profiles: { handle: string } }
 export interface ListPassage { entry_id: string; kind: 'highlight' | 'note'; book_title: string; body: string }
@@ -13,22 +13,24 @@ export interface Comment { id: string; user_id: string; body: string; handle: st
 export const PAGE_SIZE = 20;
 const range = (page: number): [number, number] => [page * PAGE_SIZE, (page + 1) * PAGE_SIZE];
 const bookFields = 'book_key,title,author';
-const listFields = 'id,user_id,name,reader_profiles!inner(handle),reader_list_books(book_key,title,author)';
+const listFields = 'id,user_id,name,is_public,reader_profiles!inner(handle),reader_list_books(book_key,title,author)';
 const reviewFields = 'book_key,title,author,user_id,rating,body,reader_profiles!inner(handle)';
 
 async function result<T>(query: PromiseLike<{ data: T; error: null } | { data: null; error: { code?: string; message: string } }>) {
   const { data, error } = await query;
   if (error) {
     if (error.code === '23505') throw Error('That name is already in use. Choose another.');
-    if (['42P01', 'PGRST205'].includes(error.code ?? '')) throw Error('Community is awaiting setup on this Folio server.');
+    if (['42P01', '42703', 'PGRST202', 'PGRST205'].includes(error.code ?? '')) throw Error('Community is awaiting setup on this Folio server.');
     throw Error('Folio could not reach or update Community. Try again.');
   }
   return data;
 }
 
 export const community = {
-  profile: (id: string) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist').eq('user_id', id).maybeSingle<Reader>()),
+  profile: (id: string) => result(supabase.from('reader_profiles').select('user_id,handle,share_readlist,avatar').eq('user_id', id).maybeSingle<Reader>()),
   createProfile: (id: string, handle: string) => result(supabase.from('reader_profiles').insert({ user_id: id, handle })),
+  editProfile: (owner: string, handle: string, avatar?: string | null) => result(supabase.from('reader_profiles')
+    .update({ handle, ...(avatar === undefined ? {} : { avatar }) }).eq('user_id', owner).select('user_id').single()),
   shareReadlist: (id: string, shared: boolean) => result(supabase.from('reader_profiles').update({ share_readlist: shared }).eq('user_id', id).select('user_id').single()),
   connectionCount: async (owner: string, kind: ConnectionKind) => {
     const field = kind === 'followers' ? 'following_id' : 'follower_id';
@@ -62,9 +64,11 @@ export const community = {
     const q = supabase.from('reader_lists').select(listFields)
       .order('created_at', { referencedTable: 'reader_list_books' }).order('book_key', { referencedTable: 'reader_list_books' })
       .limit(3, { referencedTable: 'reader_list_books' });
-    return result((owner ? q.eq('user_id', owner) : q).order('created_at', { ascending: false }).order('id').range(...range(page)).returns<ReadingList[]>());
+    return result((owner ? q.eq('user_id', owner) : q.eq('is_public', true)).order('created_at', { ascending: false }).order('id').range(...range(page)).returns<ReadingList[]>());
   },
-  createList: (id: string, owner: string, name: string) => result(supabase.from('reader_lists').upsert({ id, user_id: owner, name }, { ignoreDuplicates: true })),
+  list: (id: string) => result(supabase.from('reader_lists').select(listFields).eq('id', id).maybeSingle<ReadingList>()),
+  saveList: (id: string, name: string, isPublic: boolean, books: SharedBook[], isNew: boolean) =>
+    result(supabase.rpc('save_reader_list', { p_id: id, p_name: name, p_public: isPublic, p_books: books, p_new: isNew })),
   deleteList: (id: string, owner: string) => result(supabase.from('reader_lists').delete().eq('id', id).eq('user_id', owner)),
   listBooks: (id: string, page: number) => result(supabase.from('reader_list_books').select(bookFields).eq('list_id', id)
     .order('created_at').order('book_key').range(...range(page)).returns<SharedBook[]>()),

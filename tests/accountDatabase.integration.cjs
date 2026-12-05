@@ -250,6 +250,29 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
       sql(role(B, check("(select count(*)=0 from reader_follows) and (select count(*)=0 from reader_current_books) and (select count(*)=0 from reader_liked_books)", 'Cleared activity still visible')));
       sql('set role anon;' + denied('select * from reader_follows') + denied('select * from reader_liked_books') + denied('select * from reader_current_books') + 'reset role;');
     });
+    await t.test('list visibility covers books, passages and comment threads, and profile edits are owner-only', () => {
+      const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612050002_profile_editable_lists.sql'), 'utf8');
+      const list = '12345678-0000-4000-8000-000000000021';
+      const books = '[{"book_key":"one","title":"Example","author":"Writer"}]';
+      sql(migration); sql(migration);
+      sql(role(A, `select save_reader_list('${list}', 'Private', false, '${books}', true);
+        select save_reader_list('${list}', 'Private retry', false, '${books}', true);
+        insert into reader_list_passages(list_id,entry_id,kind,book_title,body)
+          values ('${list}','one','note','Example','Private note');
+        insert into reader_comments(list_id,body) values ('${list}','Private comment');
+        update reader_profiles set handle='renamed_reader', avatar='data:image/jpeg;base64,AA==' where user_id='${A}';
+        ${check(`(select count(*)=1 from reader_list_books where list_id='${list}')`, 'Retry duplicated list books')}`));
+      sql(role(B, `
+        ${['reader_lists', 'reader_list_books', 'reader_list_passages', 'reader_comments', 'reader_comment_threads'].map(table =>
+          check(`(select count(*)=0 from ${table} where ${table === 'reader_lists' ? 'id' : 'list_id'}='${list}')`, 'Private list leaked through ' + table)).join('')}
+        ${denied(`insert into reader_comments(list_id,body) values ('${list}','Unauthorized')`)}
+        ${denied(`select save_reader_list('${list}','Unauthorized',true,'[]',false)`)}
+        update reader_profiles set handle='different_reader', avatar=null where user_id='${A}';
+        ${check(`(select count(*)=1 from reader_profiles where user_id='${A}' and handle='renamed_reader' and avatar is not null)`, 'Non-owner edited profile')}`));
+      sql(role(A, `select save_reader_list('${list}', 'Public', true, '[]', false);`));
+      sql(role(B, check(`(select count(*)=1 from reader_comment_threads where list_id='${list}')`, 'Published thread unavailable')));
+      sql(role(A, `delete from reader_lists where id='${list}'; update reader_profiles set handle='first_reader', avatar=null where user_id='${A}';`));
+    });
     await t.test('guests can read published ratings and review text without account access', () => {
       const guest = fs.readFileSync(path.join(root, 'supabase/migrations/202612040002_guest_reviews.sql'), 'utf8');
       sql(guest); sql(guest);
