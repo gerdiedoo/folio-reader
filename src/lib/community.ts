@@ -9,7 +9,7 @@ export interface ListPassage { entry_id: string; kind: 'highlight' | 'note'; boo
 export type ConnectionKind = 'followers' | 'following';
 interface ReaderLink { reader: { user_id: string; handle: string } }
 interface ProfileNote extends ListPassage { list_id: string; reader_lists: { id: string; name: string; user_id: string } }
-export interface Comment { id: string; user_id: string; body: string; reader_profiles: { handle: string } }
+export interface Comment { id: string; user_id: string; body: string; handle: string; reply_count: number }
 export const PAGE_SIZE = 20;
 const range = (page: number): [number, number] => [page * PAGE_SIZE, (page + 1) * PAGE_SIZE];
 const bookFields = 'book_key,title,author';
@@ -101,9 +101,12 @@ export const community = {
   publish: (owner: string, book: SharedBook, rating: number | null, body: string) => result(supabase.from('reader_reviews')
     .upsert({ user_id: owner, ...book, rating, body }, { onConflict: 'user_id,book_key' })),
   deleteReview: (owner: string, key: string) => result(supabase.from('reader_reviews').delete().eq('user_id', owner).eq('book_key', key)),
-  comments: (list: string, page: number) => result(supabase.from('reader_comments').select('id,user_id,body,reader_profiles!inner(handle)').eq('list_id', list)
-    .order('created_at').order('id').range(...range(page)).returns<Comment[]>()),
-  comment: (id: string, list: string, owner: string, body: string) => result(supabase.from('reader_comments')
-    .upsert({ id, list_id: list, user_id: owner, body }, { ignoreDuplicates: true })),
+  comments: (list: string, page: number, parent: string | null = null) => {
+    const query = supabase.from('reader_comment_threads').select('id,user_id,body,handle,reply_count').eq('list_id', list);
+    return result((parent ? query.eq('parent_id', parent) : query.is('parent_id', null))
+      .order('created_at').order('id').range(...range(page)).returns<Comment[]>());
+  },
+  comment: (id: string, list: string, owner: string, body: string, parent: string | null = null) => result(supabase.from('reader_comments')
+    .upsert({ id, list_id: list, user_id: owner, body, parent_id: parent }, { ignoreDuplicates: true })),
   deleteComment: (id: string) => result(supabase.from('reader_comments').delete().eq('id', id)),
 };

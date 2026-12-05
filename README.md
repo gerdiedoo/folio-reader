@@ -36,6 +36,7 @@ works in Expo Go; no custom native code.
 7. Apply the [list passages migration](supabase/migrations/202612040003_list_passages.sql) to enable sharing highlights and notes. In Notebook, choose **Add to list**, select the text to publish, and choose a list. Signed-in readers can see that copy. Its owner can remove it from the list.
 
 8. Apply the [reader profiles migration](supabase/migrations/202612040004_reader_profiles.sql) after the Community and list passages migrations. **Profile** shows followers, following, lists, published notes, liked books and reviews. Readers can publish or clear a current-book status. **Profile → Settings → Library** controls the Today’s reading and Continue reading cards.
+9. Apply the [threaded comments migration](supabase/migrations/202612050001_threaded_comments.sql) to enable replies on reader lists. Existing comments start as top-level comments. Removing a parent returns its direct replies to the top level of the same list.
 
 ## What changed from the web version
 

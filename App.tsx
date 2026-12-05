@@ -183,7 +183,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     });
   }
   const [currentBookId, setCurrentBookId] = useState<string>('');
+  const [actionBookId, setActionBookId] = useState<string | null>(null);
   const [bookDetailsId, setBookDetailsId] = useState<string | null>(null);
+  useEffect(() => { setActionBookId(null); }, [bookDetailsId]);
   const removingBook = useRef(false);
   const savingCover = useRef(false);
   const [availableBookIds, setAvailableBookIds] = useState<string[]>([]);
@@ -900,6 +902,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         visible={isNavVisible && !isImmersiveMode}
         userAvatar={user?.avatarUrl}
         showBookDetails={activeTab === 'library' && bookDetailsId !== null}
+        onToggleBookActions={() => setActionBookId(current => current === bookDetailsId ? null : bookDetailsId)}
+        bookActionsOpen={!!bookDetailsId && actionBookId === bookDetailsId}
         onBackFromDetails={() => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(null); }}
       />
 
@@ -922,6 +926,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             libraryStatus={libraryStatus}
             recoveryBooks={recoveryBooks}
             selectedBookId={bookDetailsId}
+            showBookActions={!!bookDetailsId && actionBookId === bookDetailsId}
+            closeBookActions={() => setActionBookId(null)}
             onSelectBook={id => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(id); }}
             readingGoal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
             globalCoverStyle={settings.defaultCoverStyle || 'image'}

@@ -25,7 +25,7 @@ import type { LocalStore } from '../lib/localStore';
 import { parseEpubFile } from '../lib/epubParser';
 import { F, type } from '../theme';
 import { Book, BookContentPage } from '../types';
-import { BookCover } from './BookCover';
+import { BookCover, ExpandableCover } from './BookCover';
 import { BookDescription } from './BookDescription';
 import { Icon } from './ui/Icon';
 import { renderShelfChip, shelfStyles } from './ui/ShelfControls';
@@ -716,13 +716,16 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           onRetry={() => setKeyRetry(value => value + 1)} onSaved={key => { setGoogleKey(key); setKeyLoadError(false); }} onClose={() => setKeySetupOpen(false)} />}
         {detailBook && <ScrollView key={detailBook.id} style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
           contentContainerStyle={[styles.detailsContent, { paddingBottom: insets.bottom + 28 }]}>
-          <View style={styles.detailsCover}>
-            <BookCover book={{ title: detailBook.title, author: detailBook.author, coverUrl: detailBook.coverUrl, coverAlt: `Cover for ${detailBook.title}` }} style="image" fallback="typographic"
-              inLibrary={inLibrary(detailBook)} containerStyle={{ width: 144, aspectRatio: 2 / 3 }} />
+          <View style={[styles.detailsCover, (width < 350 || fontScale > 1.25) && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+            <ExpandableCover book={{ title: detailBook.title, author: detailBook.author, coverUrl: detailBook.coverUrl, coverAlt: `Cover for ${detailBook.title}` }} style="image" fallback="typographic"
+              inLibrary={inLibrary(detailBook)} containerStyle={{ width: Math.min(168, width * 0.33), aspectRatio: 2 / 3 }} />
+            <View style={{ flexShrink: 1, gap: 5, alignItems: 'flex-start' }}>
+              <Text accessibilityRole="header" selectable style={styles.detailsTitle}>{detailBook.title}</Text>
+              <Text selectable style={styles.detailsAuthor}>{detailBook.author}</Text>
+              <Text style={styles.rowMeta}>{detailBook.catalogKind === 'work' ? `${detailBook.publicationYear ? `First published ${detailBook.publicationYear} · ` : ''}${detailBook.editionCount ? `${detailBook.editionCount} editions · ` : ''}${detailBook.openLibraryWorkId ? 'Open Library metadata' : 'Source metadata'}` : `${CATALOG_SOURCES.find(item => item.id === (detailBook.source ?? 'gutenberg'))?.label} · EPUB`}</Text>
+              {renderCommunity?.(detailBook)}
+            </View>
           </View>
-          <Text accessibilityRole="header" selectable style={styles.detailsTitle}>{detailBook.title}</Text>
-          <Text selectable style={styles.detailsAuthor}>{detailBook.author}</Text>
-          <Text style={styles.rowMeta}>{detailBook.catalogKind === 'work' ? `${detailBook.publicationYear ? `First published ${detailBook.publicationYear} · ` : ''}${detailBook.editionCount ? `${detailBook.editionCount} editions · ` : ''}${detailBook.openLibraryWorkId ? 'Open Library metadata' : 'Source metadata'}` : `${CATALOG_SOURCES.find(item => item.id === (detailBook.source ?? 'gutenberg'))?.label} · EPUB`}</Text>
           {detailStatus === 'added' ? (
             <Pressable onPress={() => handleRead(detailBook)} accessibilityRole="button" accessibilityLabel={`Read ${detailBook.title}`} style={[styles.btn, styles.btnFilled]}>
               <Text style={[styles.btnText, { color: palette.white }]}>Read book</Text>
@@ -735,7 +738,6 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               <Text style={[styles.btnText, { color: palette.white }]}>{detailStatus === 'preparing' ? 'Preparing…' : detailStatus === 'downloading' ? 'Downloading…' : downloadErrors[detailBook.id] ? 'Retry download' : 'Add to Library'}</Text>
             </Pressable>
           )}
-          {renderCommunity?.(detailBook)}
           {downloadErrors[detailBook.id] && <Text accessibilityRole="alert" style={styles.rowError}>{downloadErrors[detailBook.id]}</Text>}
           <View style={styles.detailsSection}>
             <Text accessibilityRole="header" style={styles.detailsSectionTitle}>About this book</Text>
@@ -868,9 +870,9 @@ const createStyles = (p: AppPalette) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: p.background, gap: 4 },
     detailsContent: { padding: 20, gap: 12 },
-    detailsCover: { alignItems: 'center', paddingVertical: 8 },
-    detailsTitle: { ...type.headlineSm, color: p.onSurface, textAlign: 'center' },
-    detailsAuthor: { ...type.bodyMd, color: p.muted, textAlign: 'center' },
+    detailsCover: { flexDirection: 'row', gap: 18, alignItems: 'center', paddingVertical: 8 },
+    detailsTitle: { ...type.headlineSm, fontSize: 30, lineHeight: 36, color: p.onSurface },
+    detailsAuthor: { ...type.bodyMd, color: p.muted },
     detailsSection: { gap: 10, padding: 16, borderRadius: 12, backgroundColor: p.surfaceLow },
     detailsSectionTitle: { ...type.labelLg, color: p.onSurface },
     header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingTop: 4 },

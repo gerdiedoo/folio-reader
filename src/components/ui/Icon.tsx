@@ -67,6 +67,7 @@ const MI: Record<string, MIName> = {
   auto_stories: 'auto-stories',
   fullscreen: 'fullscreen',
   fullscreen_exit: 'fullscreen-exit',
+  more_horiz: 'more-horiz',
   more_vert: 'more-vert',
   chevron_left: 'chevron-left',
   chevron_right: 'chevron-right',

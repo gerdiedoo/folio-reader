@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleShee
 import { randomUUID } from 'expo-crypto';
 import { useAppTheme } from '../AppTheme';
 import { type } from '../theme';
-import { community, PAGE_SIZE, type ConnectionKind, type ListPassage, type Reader, type ReadingList, type Review } from '../lib/community';
+import { community, PAGE_SIZE, type Comment, type ConnectionKind, type ListPassage, type Reader, type ReadingList, type Review } from '../lib/community';
 import { BookMasthead, Jacket, JacketContext, ReviewRow, type CommunityJacket } from './CommunityArtwork';
 import type { CatalogBook } from '../lib/catalog';
 import type { Book, HighlightEntry } from '../types';
@@ -13,7 +13,7 @@ import { ModalShell } from './ui/ModalShell';
 import { renderShelfChip } from './ui/ShelfControls';
 
 type Route = { screen: 'home' } | { screen: 'publish'; entry: HighlightEntry } | { screen: 'profile'; owner: string; handle: string } | { screen: 'readlist'; owner: string; handle?: string }
-  | { screen: 'connections'; owner: string; kind: ConnectionKind } | { screen: 'list'; list: ReadingList } | { screen: 'book'; book: SharedBook };
+  | { screen: 'thread'; list: ReadingList; parent: Comment } | { screen: 'connections'; owner: string; kind: ConnectionKind } | { screen: 'list'; list: ReadingList } | { screen: 'book'; book: SharedBook };
 type Actions = {
   me: string; profile: Reader | null; revision: number; busy: boolean;
   open: (route: Route) => void; back: () => void;
@@ -327,12 +327,43 @@ function Readlist({ owner }: { owner: string }) {
   const books = useCallback((p: number) => community.readlist(owner, p), [owner]);
   return <Pages grid load={books} empty="No books to show. Tap the rating count on a book to save it here." item={b => <ShelfBook key={b.book_key} book={b} />} />;
 }
-function ListDetail({ list }: { list: ReadingList }) {
-  const { me, profile, run, open, back } = useActions();
+function CommentThread({ list, parent }: { list: ReadingList; parent?: Comment }) {
+  const { me, profile, open, run } = useActions();
+  const palette = useAppTheme();
   const [body, setBody] = useState('');
   const id = useRef<string | null>(null);
+  const parentId = parent?.id ?? null;
+  const load = useCallback((page: number) => community.comments(list.id, page, parentId), [list.id, parentId]);
+  return <>
+    {parent && <View style={{ borderLeftWidth: 2, borderColor: palette.primary, paddingLeft: 12, gap: 4 }}>
+      <Label heading>{'@' + parent.handle}</Label><Label>{parent.body}</Label>
+    </View>}
+    <Label heading>{parent ? 'Replies' : 'Comments'}</Label>
+    <Pages load={load} empty={parent ? 'No replies yet.' : 'No comments yet.'} item={comment =>
+      <View key={comment.id} style={styles.group}>
+        <Tile title={'@' + comment.handle} caption={comment.body}
+          onPress={() => open({ screen: 'profile', owner: comment.user_id, handle: comment.handle })} />
+        <View style={styles.row}>
+          <Button label={comment.reply_count ? `Replies (${comment.reply_count})` : 'Reply'}
+            onPress={() => open({ screen: 'thread', list, parent: comment })} />
+          {(me === list.user_id || me === comment.user_id) && <Button label="Remove comment"
+            onPress={() => run(() => community.deleteComment(comment.id), 'Comment removed.')} />}
+        </View>
+      </View>} />
+    {profile ? <View style={styles.group}>
+      <Field label={parent ? 'Reply to @' + parent.handle : 'Write a comment'} value={body} change={setBody} max={1500} multi />
+      <Button primary label={parent ? 'Post reply' : 'Post comment'} disabled={!body.trim()} onPress={() => {
+        const key = id.current ??= randomUUID();
+        run(() => community.comment(key, list.id, me, body.trim(), parentId), parent ? 'Reply posted.' : 'Comment posted.',
+          () => { setBody(''); id.current = null; });
+      }} />
+    </View> : <CreateProfile />}
+  </>;
+}
+
+function ListDetail({ list }: { list: ReadingList }) {
+  const { me, run, open, back } = useActions();
   const books = useCallback((p: number) => community.listBooks(list.id, p), [list.id]);
-  const comments = useCallback((p: number) => community.comments(list.id, p), [list.id]);
   const passages = useCallback((p: number) => community.listPassages(list.id, p), [list.id]);
   const own = me === list.user_id;
   return <>
@@ -347,15 +378,7 @@ function ListDetail({ list }: { list: ReadingList }) {
         <Label>{entry.body}</Label>
         {own && <Button label={'Remove ' + entry.kind + ' from list'} onPress={() => run(() => community.removePassage(list.id, entry), 'Removed from list.')} />}
       </View>} />
-    <Label heading>Comments</Label>
-    <Pages load={comments} empty="No comments yet." item={c => <View key={c.id}><Tile title={'@' + c.reader_profiles.handle} caption={c.body}
-      onPress={() => open({ screen: 'profile', owner: c.user_id, handle: c.reader_profiles.handle })} />
-      {(own || c.user_id === me) && <Button label="Remove comment" onPress={() => run(() => community.deleteComment(c.id), 'Comment removed.')} />}</View>} />
-    {profile ? <View style={styles.group}><Field label="Write a comment" value={body} change={setBody} max={1500} multi />
-      <Button primary label="Post comment" disabled={!body.trim()} onPress={() => {
-        const key = id.current ??= randomUUID();
-        run(() => community.comment(key, list.id, me, body.trim()), 'Comment posted.', () => { setBody(''); id.current = null; });
-      }} /></View> : <CreateProfile />}
+    <CommentThread list={list} />
     {own && <Button label="Delete list" onPress={() => Alert.alert('Delete this list?', 'Its books, shared passages and comments will also be removed.', [
       { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => run(() => community.deleteList(list.id, me), 'List deleted.', back) },
     ])} />}
@@ -474,11 +497,12 @@ export function BookRatingEntry({ source, resolveBook, library, userId, signIn }
   const [revision, refresh] = useState(0);
   const book = useLoad(useCallback(() => resolveBook(source), [source, resolveBook]), 0);
   const count = useRatingCount(book.value?.book_key, !!userId, revision);
-  const label = ratingLabel(count.value, book.error || count.error);
+  const error = book.error || count.error;
+  const label = count.value === 0 && !error ? 'Be the first to rate' : ratingLabel(count.value, error);
   return <><Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={book.error ? 'Retry loading this book' : 'Open ratings, reviews and lists'}
     disabled={!book.value && !book.error} onPress={() => book.value ? setOpen(true) : book.retry()}
     style={[styles.row, { minHeight: 44, justifyContent: 'center' }]}>
-    <Text style={[type.labelLg, { color: p.primary }]}>★  {label}</Text><Icon name="chevron_right" size={16} color={p.muted} />
+    <Text style={[type.labelLg, { color: p.primary }]}>{count.value ? '★' : '☆'}  {label}</Text><Icon name="chevron_right" size={16} color={p.muted} />
   </Pressable>{book.value && open && <CommunitySheet library={library} jacket={source} userId={userId}
     initial={{ screen: 'book', book: book.value }} signIn={signIn} close={() => { setOpen(false); refresh(n => n + 1); }} />}</>;
 }
@@ -519,7 +543,7 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
   }, [shelf, stack.length, close]);
   const rootProfile = !!shelf && stack.length === 1;
   const route = stack[stack.length - 1];
-  const title = route.screen === 'connections' ? (route.kind === 'followers' ? 'Followers' : 'Following') : route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? route.list.name : route.screen === 'profile' ? 'Reader profile'
+  const title = route.screen === 'thread' ? route.list.name : route.screen === 'connections' ? (route.kind === 'followers' ? 'Followers' : 'Following') : route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? route.list.name : route.screen === 'profile' ? 'Reader profile'
     : route.screen === 'readlist' ? route.owner === userId ? 'My readlist' : '@' + route.handle + '’s readlist' : 'Community';
   const content = <JacketContext.Provider value={jackets}><ActionsContext.Provider value={{ me: userId ?? '', profile: profile.value ?? null, run, open, back, revision, busy }}>
       {!rootProfile && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
@@ -542,6 +566,7 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
           : route.screen === 'connections' ? <Connections owner={route.owner} kind={route.kind} />
           : route.screen === 'profile' ? <Profile key={route.owner} owner={route.owner} shelf={rootProfile ? shelf : undefined} />
           : route.screen === 'readlist' ? <Readlist owner={route.owner} />
+          : route.screen === 'thread' ? <CommentThread list={route.list} parent={route.parent} />
           : route.screen === 'list' ? <ListDetail list={route.list} />
           : <BookPage book={route.book} />}
       </ScrollView>

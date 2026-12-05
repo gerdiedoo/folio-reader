@@ -201,6 +201,29 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
         check('(select count(*)=0 from reader_comments)', 'Comment removal failed')));
       sql('set role anon; ' + denied('select * from reader_profiles') + ' reset role;');
     });
+    await t.test('comments can receive nested replies only in their own list and survive parent removal', () => {
+      const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612050001_threaded_comments.sql'), 'utf8');
+      const list = '12345678-0000-4000-8000-000000000011';
+      const other = '12345678-0000-4000-8000-000000000012';
+      const parent = '12345678-0000-4000-8000-000000000013';
+      const child = '12345678-0000-4000-8000-000000000014';
+      sql(role(A, `insert into reader_lists(id,name) values ('${list}','Discussion'),('${other}','Other');
+        insert into reader_comments(id,list_id,body) values ('${parent}','${list}','Original');`));
+      sql(migration); sql(migration);
+      sql(role(B, `insert into reader_comments(id,list_id,parent_id,body) values ('${child}','${list}','${parent}','Reply');
+        do $$ begin
+          insert into reader_comments(list_id,parent_id,body) values ('${other}','${parent}','Wrong list');
+          raise exception 'Cross-list parent accepted';
+        exception when foreign_key_violation then null; end $$;
+        delete from reader_comments where id='${parent}';`));
+      sql(role(A, `insert into reader_comments(list_id,parent_id,body) values ('${list}','${child}','Nested');
+        ${check("(select count(*)=2 from reader_comment_threads where reply_count=1)", 'Incorrect nested counts')}
+        delete from reader_comments where id='${parent}';
+        ${check("(select count(*)=1 from reader_comment_threads where parent_id is null and body='Reply' and reply_count=1)", 'Reply lost after removal')}
+        delete from reader_lists where id in ('${list}','${other}');
+        ${check('(select count(*)=0 from reader_comment_threads)', 'Orphaned conversation')}`));
+      sql('set role anon;' + denied('select * from reader_comment_threads') + 'reset role;');
+    });
     await t.test('reader profiles show chosen books and connections and restrict changes to their owner', () => {
       const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612040004_reader_profiles.sql'), 'utf8');
       sql(migration);

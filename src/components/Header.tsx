@@ -19,6 +19,8 @@ interface HeaderProps {
   visible?: boolean;
   userAvatar?: string;
   showBookDetails?: boolean;
+  bookActionsOpen?: boolean;
+  onToggleBookActions?: () => void;
   onBackFromDetails?: () => void;
 }
 
@@ -37,7 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenProfile,
   visible = true,
   userAvatar,
-  showBookDetails,
+  showBookDetails, bookActionsOpen, onToggleBookActions,
   onBackFromDetails,
 }) => {
   const insets = useSafeAreaInsets();
@@ -86,9 +88,6 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Icon name="arrow_back" size={24} color={palette.onSurface} />
               </Pressable>
-              <Text accessibilityRole="header" style={[styles.title, { color: palette.onSurface }]}>
-                Book details
-              </Text>
             </>
           ) : activeTab === 'reading' || activeTab === 'settings' ? (
             <Pressable
@@ -121,6 +120,8 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
 
         <View style={styles.right}>
+          {showBookDetails && <Pressable accessibilityRole="button" accessibilityLabel="Book actions" accessibilityState={{ expanded: bookActionsOpen }}
+            onPress={onToggleBookActions} style={styles.iconBtn}><Icon name="more_horiz" size={24} color={palette.onSurface} /></Pressable>}
           {!showBookDetails && activeTab === 'library' && communityEntry}
           {!showBookDetails && activeTab === 'profile' && <Pressable onPress={() => onTabChange('settings')} accessibilityRole="button" accessibilityLabel="Settings" style={styles.iconBtn}><Icon name="settings" size={22} color={palette.muted} /></Pressable>}
           {!showBookDetails && (activeTab === 'library' || activeTab === 'notebook') && (

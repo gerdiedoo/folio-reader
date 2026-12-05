@@ -1900,7 +1900,7 @@ function libraryHarness(overrides = {}, { picker, parse } = {}) {
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' },
       performAndroidHapticsAsync: async value => { hapticCalls.push(value); if (failFeedback) throw Error('Haptics unavailable'); }, impactAsync: async value => { hapticCalls.push(value); } },
     './BrowseBooksScreen': { BrowseBooksScreen: 'BrowseBooksScreen' },
-    './BookCover': { BookCover: 'BookCover', CLOTH: {} },
+    './BookCover': { BookCover: 'BookCover', ExpandableCover: 'ExpandableCover', CLOTH: {} },
     './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
   const { LibraryView, CoverEditor } = h.load('../src/components/LibraryView.tsx');
@@ -2120,7 +2120,7 @@ test('book details and Android back retain Library search; cover edit is a separ
   assert.equal(elements(row).some(node => node.type === 'BookCover' && node.props.onEdit), false);
   row.props.onPress(); assert.deepEqual(f.selected, ['Amber']);
   f.props.selectedBookId = 'Amber'; root = f.render();
-  assert.equal(elements(root).find(node => node.type === 'BookCover').props.badge, undefined);
+  assert.equal(elements(root).find(node => node.type === 'ExpandableCover').props.badge, undefined);
   assert.ok(labelled(root, 'Read Amber')); assert.equal(f.h.hardwareBack(), true); assert.deepEqual(f.selected, ['Amber', null]);
   f.props.selectedBookId = null; root = f.render();
   assert.equal(labelled(root, 'Search Library by title or author').value, 'amber');
@@ -2174,7 +2174,7 @@ function catalogHarness({ search, download, parse, save, remember, details, adde
       rememberAdded: remember ?? (async current => current),
     },
     '../lib/epubParser': { parseEpubFile: parse ?? (async () => ({ book: { id: 'epub-new', title: 'A Book', coverUrl: 'file:///embedded/cover.jpg' }, pages: [{ pageNumber: 1 }] })) },
-    './BookCover': { BookCover: 'BookCover' }, './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
+    './BookCover': { BookCover: 'BookCover', ExpandableCover: 'ExpandableCover' }, './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
   const item = { id: 'gutenberg-1', title: 'A Book', author: 'An Author', source: 'gutenberg', coverUrl: 'https://www.gutenberg.org/cover.jpg', downloads: 10, subjects: [], ...itemPatch };
   const { BrowseBooksScreen, BookRow } = h.load('../src/components/BrowseBooksScreen.tsx');
@@ -2719,6 +2719,7 @@ test('book details collapse diagnostic identifiers and expose removal independen
   const f = libraryHarness({ selectedBookId: 'Amber' }); f.props.books[0] = { ...f.props.books[0], fileLocation: 'file:///private/book.epub', documentIdentifier: 'private-isbn' };
   let root = f.render(); assert.doesNotMatch(renderedText(root), /private-isbn|file:\/\/\/private/);
   labelled(root, 'Technical book details').onPress(); root = f.render(); assert.match(renderedText(root), /private-isbn/);
+  f.props.showBookActions = true; root = f.render();
   labelled(root, 'Manage removal of Amber').onPress(); root = f.render();
   const dialog = elements(root).find(node => typeof node.type === 'function' && node.props?.title === 'Amber'); assert.ok(dialog);
   assert.equal(elements(root).some(node => node.type === f.CoverEditor), false);
@@ -3023,7 +3024,7 @@ test('general book details expose source choices without offering a metadata rec
  f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.source,'all');assert.equal(labelled(root,'All books').accessibilityState.selected,true);
  freeBookRow(f,root).onDetails(f.item);f.render();await flushNative();root=f.render();
  assert.equal(f.calls.downloads.length,0);assert.equal(elements(root).some(n=>n.props?.accessibilityLabel==='Add A Book to library'),false);
- assert.ok(elements(root).find(n=>n.type?.name==='EpubSources'));assert.equal(elements(root).find(n=>n.type==='BookCover').props.fallback,'typographic');
+ assert.ok(elements(root).find(n=>n.type?.name==='EpubSources'));assert.equal(elements(root).find(n=>n.type==='ExpandableCover').props.fallback,'typographic');
  labelled(root,'Back to books').onPress();root=f.render();assert.ok(labelled(root,'All books'));f.h.unmount();
 });
 test('downloading a chosen source links both the work and edition and applies Open Library artwork before embedded art',async()=>{
@@ -3531,7 +3532,7 @@ test('recovery-only selection supports accessibility actions, Select shown, sear
  assert.equal(selectionRows(root).length,1);assert.match(renderedText(root).replace(/\s+/g,' '),/1 selected book is outside this view/);labelled(root,'Deselect all shown books').onPress();root=f.render();assert.ok(labelled(root,'Remove 1 selected book'));f.h.unmount();
 });
 test('a missing-file book already in the library retains its ordinary removal flow',async()=>{
- let removed;const f=libraryHarness({selectedBookId:'Cloud',onRemoveBook:async id=>{removed=id;return {removed:true,message:'Removed'};}});
+ let removed;const f=libraryHarness({selectedBookId:'Cloud',showBookActions:true,onRemoveBook:async id=>{removed=id;return {removed:true,message:'Removed'};}});
  let root=f.render();assert.equal(labelled(root,'Reading text unavailable').disabled,true);
  labelled(root,'Manage removal of Cloud').onPress();root=f.render();const dialog=elements(root).find(node=>node.props?.title==='Cloud'&&node.props.onRemove);await dialog.props.onRemove();assert.equal(removed,'Cloud');f.h.unmount();
 });
@@ -3773,5 +3774,21 @@ test('Library settings apply independent switches using Keep Changes', async () 
   assert.equal(labelled(render(), 'Continue reading').value, true);
   await labelled(render(), 'Keep Changes').onPress();
   assert.deepEqual(changes, { showTodayReading: false });
+  h.unmount();
+});
+
+test('enlarging a cover preserves its binding and closing the viewer returns to the thumbnail', () => {
+  const h = harness({ moduleMocks: { 'expo-linear-gradient': { LinearGradient: 'LinearGradient' } } });
+  const { ExpandableCover, BookCover } = h.load('../src/components/BookCover.tsx');
+  for (const style of ['typographic', 'image']) {
+    const props = { book: { title: 'Amber', author: 'A', coverUrl: 'file:///cover.jpg', coverTint: 'sage' }, style };
+    let root = h.render(ExpandableCover, props);
+    labelled(root, 'Enlarge cover of Amber').onPress(); root = h.render(ExpandableCover, props);
+    const preview = elements(root).find(node => node.type === BookCover && node.props.enlarged);
+    assert.equal(preview.props.book, props.book);
+    assert.equal(preview.props.style, style);
+    labelled(root, 'Close enlarged cover').onPress(); root = h.render(ExpandableCover, props);
+    assert.equal(elements(root).some(node => node.props?.enlarged), false);
+  }
   h.unmount();
 });
