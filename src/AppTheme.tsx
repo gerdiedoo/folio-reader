@@ -3,6 +3,8 @@ import type { PaperTheme } from './types';
 import { colors } from './theme';
 
 export interface AppPalette {
+  profileBanner: string;
+  onProfileBanner: string;
   background: string;
   surface: string;
   surfaceLow: string;
@@ -36,6 +38,7 @@ export interface AppPalette {
 export function createPalette(theme: PaperTheme): AppPalette {
   if (theme === 'charcoal') {
     return {
+      profileBanner: '#39332e', onProfileBanner: '#f4f0e9',
       background: '#23221e',
       surface: '#2b2a26',
       surfaceLow: '#31302c',
@@ -69,6 +72,7 @@ export function createPalette(theme: PaperTheme): AppPalette {
 
   if (theme === 'sepia') {
     return {
+      profileBanner: '#3c2a1e', onProfileBanner: '#fff5e5',
       background: '#f7ecd7',
       surface: '#fff5e5',
       surfaceLow: '#f3e6d0',
@@ -102,6 +106,7 @@ export function createPalette(theme: PaperTheme): AppPalette {
 
   if (theme === 'white') {
     return {
+      profileBanner: '#292521', onProfileBanner: '#ffffff',
       background: '#ffffff',
       surface: '#ffffff',
       surfaceLow: '#fafafa',
@@ -134,6 +139,7 @@ export function createPalette(theme: PaperTheme): AppPalette {
   }
 
   return {
+    profileBanner: '#302019', onProfileBanner: '#fdf9f2',
     background: colors.surface,
     surface: colors.surface,
     surfaceLow: colors.surfaceLow,

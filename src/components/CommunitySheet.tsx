@@ -8,6 +8,8 @@ import { BookMasthead, Jacket, JacketContext, ReviewRow, type CommunityJacket } 
 import type { CatalogBook } from '../lib/catalog';
 import type { Book, HighlightEntry } from '../types';
 import { sharedBook, type SharedBook } from '../lib/communityBooks';
+import { displayedBookProgress } from '../lib/libraryBrowser';
+import { ProgressBar } from './ui/ProgressBar';
 import { Icon } from './ui/Icon';
 import { ModalShell } from './ui/ModalShell';
 import { renderShelfChip } from './ui/ShelfControls';
@@ -26,6 +28,13 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   group: { gap: 8 }, card: { padding: 14, borderRadius: 10, gap: 4 },
   button: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
+  banner: { borderRadius: 20, padding: 20, gap: 16 },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  monogram: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
+  signIn: { minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+  currentCard: { padding: 16, gap: 16, borderRadius: 16, flexDirection: 'row', alignItems: 'center' },
+  profileCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minWidth: 0, gap: 3 },
+  notebook: { flexDirection: 'row', alignItems: 'center', padding: 16, gap: 14, minHeight: 76, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
   field: { ...type.bodyMd, borderWidth: 1, borderRadius: 8, padding: 10, minHeight: 44 },
 });
 
@@ -210,19 +219,57 @@ interface PersonalShelf {
   resolveBook(book: Book): Promise<SharedBook>;
 }
 
+function ProfileBanner({ handle, onSignIn, busy }: { handle?: string; onSignIn?: () => void; busy?: boolean }) {
+  const p = useAppTheme();
+  return <View style={[styles.banner, { backgroundColor: p.profileBanner }]}>
+    <View style={styles.identity}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.monogram, { backgroundColor: p.surfaceContainer }]}>
+        <Text maxFontSizeMultiplier={1.3} style={[type.headlineMd, { color: p.primary }]}>{handle ? handle[0].toUpperCase() : 'G'}</Text>
+      </View>
+      <View style={styles.profileCopy}>
+        <Text accessibilityRole="header" style={[type.headlineMd, { color: p.onProfileBanner }]}>{handle ? '@' + handle : 'Guest reader'}</Text>
+        {onSignIn && <Text style={[type.bodySm, { color: p.onProfileBanner }]}>Sign in to access your synced library and notes.</Text>}
+      </View>
+    </View>
+    {onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Sign in with Google" disabled={busy}
+      accessibilityState={{ busy, disabled: busy }} onPress={onSignIn} style={[styles.signIn, { backgroundColor: p.onProfileBanner }]}>
+      <Text style={[type.labelLg, { color: p.profileBanner }]}>{busy ? 'Signing in…' : 'Sign in with Google'}</Text>
+    </Pressable>}
+  </View>;
+}
+
 function PersonalReading({ shelf }: { shelf: PersonalShelf }) {
   const p = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
   const current = shelf.current;
-  return <View style={styles.group}>
-    <Label heading>Currently reading</Label>
-    {shelf.bookStatus !== 'ready' ? <Label>{shelf.bookStatus === 'loading' ? 'Loading your library…' : 'Your library is unavailable.'}</Label>
-      : current ? <Pressable accessibilityRole="button" accessibilityLabel={'Resume ' + current.title}
-        onPress={() => shelf.resume(current.id)}><BookMasthead book={sharedBook(current)} /></Pressable>
-      : <Label>Open a book in Library to start reading.</Label>}
-    <Pressable accessibilityRole="button" onPress={shelf.openNotebook}
-      style={[styles.card, { backgroundColor: p.surfaceLow }]}>
-      <Text style={[type.labelLg, { color: p.onSurface }]}>My notebook{shelf.noteStatus === 'ready' ? ` · ${shelf.notes.length} ${shelf.notes.length === 1 ? 'note' : 'notes'}` : ''}</Text>
-      {!!shelf.notes[0] && <Text numberOfLines={2} style={[type.editorialMd, { color: p.muted }]}>{shelf.notes[0].note}</Text>}
+  const progress = current ? displayedBookProgress(current) : 0;
+  const preview = shelf.noteStatus === 'ready' && shelf.notes[0]?.note;
+  return <View style={{ gap: 16 }}>
+    <View style={{ gap: 10 }}>
+      <Label heading>Currently reading</Label>
+      {shelf.bookStatus !== 'ready' ? <Label>{shelf.bookStatus === 'loading' ? 'Loading your library…' : 'Your library is unavailable.'}</Label>
+        : current ? <Pressable accessibilityRole="button" accessibilityLabel={'Resume ' + current.title}
+          accessibilityValue={{ text: progress + '% read' }} onPress={() => shelf.resume(current.id)}
+          style={[styles.currentCard, { backgroundColor: p.surfaceContainer }, (width < 330 || fontScale > 1.45) && { flexDirection: 'column', alignItems: 'stretch' }]}>
+          <Jacket book={sharedBook(current)} width={82} />
+          <View style={styles.profileCopy}>
+            <Text style={[type.headlineSm, { color: p.onSurface }]}>{current.title}</Text>
+            {!!current.author && <Text style={[type.bodySm, { color: p.muted }]}>{current.author}</Text>}
+            <Text style={[type.bodySm, { color: p.muted }]}>{progress}% read</Text>
+            <ProgressBar percent={progress} height={5} />
+            <Text style={[type.labelLg, { color: p.primary, marginTop: 8 }]}>Continue reading →</Text>
+          </View>
+        </Pressable> : <Label>Open a book in Library to start reading.</Label>}
+    </View>
+    <Pressable accessibilityRole="button" onPress={shelf.openNotebook} style={[styles.notebook, { borderColor: p.border }]}>
+      <Icon name="edit" size={20} color={p.primary} />
+      <View style={styles.profileCopy}>
+        <Text style={[type.labelLg, { color: p.onSurface }]}>My notebook{preview ? ` · ${shelf.notes.length} ${shelf.notes.length === 1 ? 'note' : 'notes'}` : ''}</Text>
+        <Text numberOfLines={preview && fontScale < 1.45 ? 2 : undefined} style={[type.bodySm, { color: p.muted }]}>
+          {preview || (shelf.noteStatus === 'loading' ? 'Loading notes…' : shelf.noteStatus === 'error' ? 'Notes are unavailable.' : 'No notes yet. Highlight a passage to start.')}
+        </Text>
+      </View>
+      <Icon name="chevron_right" size={20} color={p.muted} />
     </Pressable>
   </View>;
 }
@@ -279,12 +326,7 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
   if (!reader.value) return me === owner ? <>{shelf && <PersonalReading shelf={shelf} />}<CreateProfile /></> : <Label>This profile is unavailable.</Label>;
   const shared = reader.value.share_readlist;
   return <>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
-      <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center', backgroundColor: p.tertiaryFixed }}>
-        <Text style={[type.headlineMd, { color: p.tertiary }]}>{reader.value.handle[0].toUpperCase()}</Text>
-      </View>
-      <Text accessibilityRole="header" style={[type.headlineMd, { color: p.onSurface, flexShrink: 1 }]}>@{reader.value.handle}</Text>
-    </View>
+    <ProfileBanner handle={reader.value.handle} />
     <ProfileConnections owner={owner} />
     {shelf && <PersonalReading shelf={shelf} />}
     <PublicReading owner={owner} shelf={shelf} />
@@ -552,12 +594,13 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
           <Icon name={stack.length > 1 ? 'arrow_back' : 'close'} color={palette.muted} size={22} />
         </Pressable>
       </View>}
-      <ScrollView key={stack.length} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: shelf?.bottomSpace ?? 16, gap: 16 }}>
+      <ScrollView key={stack.length} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: shelf ? 20 : 16, paddingTop: rootProfile ? 8 : 16, paddingBottom: shelf?.bottomSpace ?? 16, gap: rootProfile ? 26 : 16 }}>
         {!!feedback && <Text accessibilityLiveRegion="polite" style={[type.labelLg, { color: palette.primary }]}>{feedback}</Text>}
-        {rootProfile && shelf && (!userId || profile.value === undefined) && <>
-          {!userId && <Label heading>Guest reader</Label>}<PersonalReading shelf={shelf} />
-        </>}
-        {rootProfile && !userId ? <Button label="Sign in to create your reader profile" onPress={() => run(signIn)} />
+        {rootProfile && shelf && userId && profile.value === undefined && <PersonalReading shelf={shelf} />}
+        {rootProfile && shelf && !userId ? <>
+          <ProfileBanner onSignIn={() => run(signIn)} busy={busy} />
+          <PersonalReading shelf={shelf} />
+        </>
           : !userId && route.screen === 'publish' ? <Button label="Sign in to share a passage" onPress={() => run(signIn)} />
           : !userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
           : profile.value === undefined ? <Wait {...profile} />

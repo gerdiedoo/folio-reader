@@ -3736,28 +3736,38 @@ test('publishing a notebook entry sends only the selected text and only after ch
   h.unmount();
 });
 
-test('the Profile tab shows the guest reading shelf and notebook offline with Settings in its header', () => {
+test('the Profile tab offers Google sign-in, offline reading progress, notebook and Settings', async () => {
   const h = harness({ moduleMocks: { '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' } } });
   const { ReaderProfilePage } = h.load('../src/components/CommunitySheet.tsx');
-  let resumed, openedNotebook = false;
-  const shelf = { current: { id: 'one', title: 'My book', author: 'Writer' }, bookStatus: 'ready', noteStatus: 'ready',
+  let resumed, openedNotebook = false, signIns = 0;
+  const shelf = { current: { id: 'one', title: 'My book', author: 'Writer', progressPercent: 12, currentPage: 6 }, bookStatus: 'ready', noteStatus: 'ready',
     notes: [{ note: 'A private note' }], bottomSpace: 80, resume: id => { resumed = id; }, openNotebook: () => { openedNotebook = true; } };
-  const host = h.render(ReaderProfilePage, { library: [], shelf, signIn() {}, close() {} });
+  const host = h.render(ReaderProfilePage, { library: [], shelf, signIn: async () => { signIns++; }, close() {} });
   const profile = h.render(host.type, host.props);
-  assert.ok(elements(profile).some(node => node.props?.label === 'Sign in to create your reader profile'));
+  const banner = elements(profile).find(node => node.type?.name === 'ProfileBanner');
+  const guestCard = h.render(banner.type, banner.props);
+  assert.match(renderedText(guestCard), /Guest reader/);
+  await labelled(guestCard, 'Sign in with Google').onPress();
+  assert.equal(signIns, 1);
   const personal = elements(profile).find(node => node.type?.name === 'PersonalReading');
   h.unmount();
   const local = h.render(personal.type, personal.props);
-  labelled(local, 'Resume My book').onPress();
+  const resume = labelled(local, 'Resume My book');
+  assert.deepEqual(resume.accessibilityValue, { text: '12% read' }); resume.onPress();
   elements(local).find(node => node.type === 'Pressable' && renderedText(node).includes('My notebook')).props.onPress();
   assert.equal(resumed, 'one'); assert.equal(openedNotebook, true);
   assert.match(renderedText(local), /A private note/);
+  const empty = h.render(personal.type, { shelf: { ...shelf, current: undefined, notes: [] } });
+  assert.match(renderedText(empty), /No notes yet/);
+  assert.ok(!elements(empty).some(node => node.props?.accessibilityLabel === 'Resume My book'));
   const { Header } = h.load('../src/components/Header.tsx');
   let route;
   h.unmount();
   const header = h.render(Header, { activeTab: 'profile', onTabChange: tab => { route = tab; } });
+  assert.ok(!elements(header).some(node => node.props?.accessibilityLabel === 'Account and backup'));
   labelled(header, 'Settings').onPress(); assert.equal(route, 'settings');
   const settingsHeader = h.render(Header, { activeTab: 'settings', onTabChange: tab => { route = tab; } });
+  assert.ok(labelled(settingsHeader, 'Account and backup'));
   labelled(settingsHeader, 'Back to Profile').onPress(); assert.equal(route, 'profile');
   h.unmount();
 });

@@ -67,7 +67,8 @@ export const Header: React.FC<HeaderProps> = ({
       style={[
         styles.header,
         {
-          backgroundColor: palette.surface,
+          backgroundColor: activeTab === 'profile' ? palette.background : palette.surface,
+          borderBottomWidth: activeTab === 'profile' ? 0 : StyleSheet.hairlineWidth,
           borderBottomColor: palette.borderSoft,
           paddingTop: insets.top,
           height: total,
@@ -100,7 +101,7 @@ export const Header: React.FC<HeaderProps> = ({
             </Pressable>
           ) : null}
 
-          {!showBookDetails ? (
+          {activeTab === 'profile' ? <Text accessibilityRole="header" style={[type.headlineLg, { color: palette.onSurface }]}>Profile</Text> : !showBookDetails ? (
             <Pressable onPress={() => onTabChange('library')} accessibilityRole="button" accessibilityLabel="Folio Library" style={styles.brand}>
               {/* Original bundled SVG paths, cropped to the mark without its old tile.
                   Color the pages separately so theme changes preserve the bookmark. */}
@@ -123,15 +124,15 @@ export const Header: React.FC<HeaderProps> = ({
           {showBookDetails && <Pressable accessibilityRole="button" accessibilityLabel="Book actions" accessibilityState={{ expanded: bookActionsOpen }}
             onPress={onToggleBookActions} style={styles.iconBtn}><Icon name="more_horiz" size={24} color={palette.onSurface} /></Pressable>}
           {!showBookDetails && activeTab === 'library' && communityEntry}
-          {!showBookDetails && activeTab === 'profile' && <Pressable onPress={() => onTabChange('settings')} accessibilityRole="button" accessibilityLabel="Settings" style={styles.iconBtn}><Icon name="settings" size={22} color={palette.muted} /></Pressable>}
+          {!showBookDetails && activeTab === 'profile' && <Pressable onPress={() => onTabChange('settings')} accessibilityRole="button" accessibilityLabel="Settings" style={styles.iconBtn}><Icon name="tune" size={22} color={palette.onSurface} /></Pressable>}
           {!showBookDetails && (activeTab === 'library' || activeTab === 'notebook') && (
             <Pressable onPress={onOpenSearch} accessibilityRole="button" accessibilityLabel={activeTab === 'library' ? 'Search Library' : 'Search Archive'} style={styles.iconBtn}>
               <Icon name="search" size={22} color={palette.muted} />
             </Pressable>
           )}
 
-          {!showBookDetails ? (
-            <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel={activeTab === 'profile' || activeTab === 'settings' ? 'Account and backup' : 'Reader Profile'} style={styles.iconBtn}>
+          {!showBookDetails && activeTab !== 'profile' ? (
+            <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel={activeTab === 'settings' ? 'Account and backup' : 'Reader Profile'} style={styles.iconBtn}>
               {userAvatar ? (
                 <Image source={{ uri: userAvatar }} style={[styles.avatar, { borderColor: palette.border }]} />
               ) : (

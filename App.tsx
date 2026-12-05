@@ -907,7 +907,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         onBackFromDetails={() => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(null); }}
       />
 
-      <View style={[styles.main, activeTab === 'library' && { paddingHorizontal: 0 }, { paddingTop: topPad, paddingBottom: reading ? 0 : 0 }]}>
+      <View style={[styles.main, (activeTab === 'library' || activeTab === 'profile') && { paddingHorizontal: 0 }, { paddingTop: topPad, paddingBottom: reading ? 0 : 0 }]}>
         <View style={{ flex: activeTab === 'library' ? 1 : 0, display: activeTab === 'library' ? 'flex' : 'none' }} accessibilityElementsHidden={activeTab !== 'library'} importantForAccessibility={activeTab === 'library' ? 'auto' : 'no-hide-descendants'}>
           <LibraryView
             visible={activeTab === 'library'}
