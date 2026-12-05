@@ -115,7 +115,6 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     '../theme': theme, '../../theme': theme,
     './ui/Icon': { Icon: 'Icon' }, './ui/ModalShell': { ModalShell: 'ModalShell' },
     './ui/SeekBar': { SeekBar: 'SeekBar' },
-    './CommunityBookDetails': { CommunityBookDetails: 'CommunityBookDetails' },
     './CoverIllustration': { CoverIllustration: 'CoverIllustration' },
     'react-native-svg': { default: 'Svg', Circle: 'Circle', Path: 'Path', Rect: 'Rect' },
     './Icon': { Icon: 'Icon' },
@@ -2202,6 +2201,48 @@ function fireNativeTimer(h, ms) {
   h.timers.delete(entry[0]); entry[1].fn();
 }
 
+test('direct Browse details expose EPUB sources without requesting the Browse feed', async () => {
+  const f = catalogHarness({ item: { id: 'openlibrary-OL1W', source: 'openlibrary', openLibraryWorkId: 'OL1W', catalogKind: 'work' } });
+  Object.assign(f.props, { initialBook: f.item, embedded: true });
+  f.render(); await flushNative();
+  const root = f.render();
+  assert.equal(f.calls.searches.length, 0);
+  assert.equal(f.calls.details.length, 1);
+  assert.ok(elements(root).find(node => node.type?.name === 'EpubSources'));
+  labelled(root, 'Back').onPress();
+  assert.equal(f.calls.closed, 1);
+  f.h.unmount();
+});
+
+test('Community resolves legacy Library ownership before loading catalog details', async () => {
+  const shared = { book_key: 'openlibrary-OL1W', title: 'An original title', author: 'An Author' };
+  const local = { id: 'saved', title: 'My edited title', author: 'An Author' };
+  let lookups = 0;
+  const h = harness({ runEffects: true, moduleMocks: {
+    '../lib/openLibraryRequest': { requestOpenLibrary: async () => {
+      lookups++;
+      return { numFound: 2, docs: [{ key: '/works/OL2W', title: 'Wrong work' }, { key: '/works/OL1W', title: 'Full catalog title', edition_count: 27 }] };
+    } },
+  } });
+  const { CommunityBookDetails } = h.load('../src/components/CommunityBookDetails.tsx');
+  const props = { book: shared, books: [local], onBack() {}, loadAdded: async () => ({ [shared.book_key]: local.id }),
+    renderLibrary: book => React.createElement('LibraryDetails', { book }), renderBrowse: book => React.createElement('BrowseDetails', { book }) };
+  h.render(CommunityBookDetails, props); await flushNative();
+  assert.equal(elements(h.render(CommunityBookDetails, props)).find(node => node.type === 'LibraryDetails').props.book, local);
+  assert.equal(lookups, 0);
+  h.unmount();
+
+  props.books = [];
+  h.render(CommunityBookDetails, props); await flushNative();
+  h.render(CommunityBookDetails, props); await flushNative();
+  const entry = elements(h.render(CommunityBookDetails, props)).find(node => node.type === 'BrowseDetails').props.book;
+  assert.equal(entry.id, 'openlibrary-OL1W');
+  assert.equal(entry.title, 'Full catalog title');
+  assert.equal(entry.editionCount, 27);
+  assert.equal(lookups, 1);
+  h.unmount();
+});
+
 test('Book descriptions render native paragraphs and emphasis rather than source HTML', () => {
   const h = harness(); const { BookDescription } = h.load('../src/components/BookDescription.tsx');
   const root = h.render(BookDescription, { value: '<p>Mary wrote <i>Frankenstein</i>.</p><p>Another paragraph.</p>' });
@@ -3673,7 +3714,8 @@ test('reader list books open details and expose reviews as a separate action', a
     'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' },
   } });
   const { CommunityHome } = h.load('../src/components/CommunitySheet.tsx');
-  const entry = h.render(CommunityHome, { userId: 'reader', close() {}, signIn() {} });
+  const renderBookDetails = (book, back, _exit, reviews) => React.createElement('Details', { book, back, reviews });
+  const entry = h.render(CommunityHome, { userId: 'reader', close() {}, signIn() {}, renderBookDetails });
   h.unmount();
   const render = () => h.render(entry.type, entry.props);
   render(); await flushNative();
@@ -3694,12 +3736,10 @@ test('reader list books open details and expose reviews as a separate action', a
   render(); await flushNative();
   root = render();
   elements(root).find(node => node.props?.value?.open).props.value.open(next);
-  const detail = elements(render()).find(node => node.type?.name === 'SharedBookPage');
-  h.unmount();
-  const view = elements(h.render(detail.type, detail.props)).find(node => node.type === 'CommunityBookDetails');
-  assert.equal(view.props.book, book);
-  view.props.onReviews();
-  assert.deepEqual(next, { screen: 'book', book });
+  const detail = elements(render()).find(node => node.type === 'Details');
+  assert.equal(detail.props.book, book);
+  detail.props.reviews(book);
+  assert.equal(elements(render()).find(node => node.type?.name === 'BookPage').props.book, book);
   h.unmount();
 });
 

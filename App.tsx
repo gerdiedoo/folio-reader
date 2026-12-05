@@ -28,7 +28,10 @@ import { BookmarkSheet } from './src/components/BookmarkSheet';
 import { FlashcardModal } from './src/components/FlashcardModal';
 import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
-import { LibraryView } from './src/components/LibraryView';
+import { LibraryBookDetails, LibraryView } from './src/components/LibraryView';
+import { BrowseBooksScreen } from './src/components/BrowseBooksScreen';
+import { CommunityBookDetails, type RenderCommunityBookDetails } from './src/components/CommunityBookDetails';
+import { useBookDownloads } from './src/lib/useBookDownloads';
 import { NotebookView } from './src/components/NotebookView';
 import { CommunityHome, BookRatingEntry, NotebookListEntry, ReaderProfilePage, ReaderProfileSettings } from './src/components/CommunitySheet';
 import { continueReadingBook } from './src/lib/libraryBrowser';
@@ -130,7 +133,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     setItem: async (_key, value) => storage.saveJSONStrict('bookmarks', JSON.parse(value)),
   }, storage.storageKey('bookmarks')), [storage]);
   const parseEpubFile = (uri: string, name: string) => parseEpubForStore(uri, name, storage);
-  const loadAdded = () => loadAddedForStore(storage);
+  const loadAdded = useCallback(() => loadAddedForStore(storage), [storage]);
   const resolveCommunityBook = useCallback(async (book: Book | CatalogBook) =>
     sharedBook(book, 'epubUrl' in book || book.communityKey ? undefined : await loadAddedForStore(storage)), [storage]);
   const rememberAdded = (current: Record<string, string>, id: string, bookId: string) => rememberAddedForStore(current, id, bookId, storage);
@@ -677,6 +680,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     if (libraryLoadState.current === 'ready') void libraryStore.patch(bookId, { currentChapter, lastOpened: updatedBook.lastOpened }).catch(() => { if (spaceActive.current) showToast('Could not save the last-opened date on this device.'); });
     void upsertBookToSupabase(updatedBook);
     setBookDetailsId(null); setJumpTarget(null); setCurrentBookId(bookId); setActiveTab('reading');
+    return true;
   };
   useEffect(() => {
     if (activeTab === 'reading' && currentBook && !customPagesMap[currentBook.id]) void handleOpenBook(currentBook.id);
@@ -806,7 +810,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       const result = await parseEpubFile(original.fileLocation, `${original.title}.epub`); parsed = result.book;
       if (!spaceActive.current || !booksRef.current.some(book => book.id === original.id)) { storage.removeBookFiles(parsed.id, parsed.coverUrl); return; }
       const draft = readingUpgrade(original, parsed, result.pages, highlights, lexicon, bookmarks);
-      upgradeFiles.current = parsed; setUpgradeDraft(draft);
+      upgradeFiles.current = parsed; setUpgradeDraft(draft); return true;
     } catch (cause) { if (parsed) storage.removeBookFiles(parsed.id, parsed.coverUrl); if (spaceActive.current) showToast(cause instanceof Error ? cause.message : 'Could not prepare this copy.'); }
     finally { upgradeBusy.current = false; }
   };
@@ -883,6 +887,30 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
   const accountSync = useAccountSync(storage, cloud, Boolean(user) && hydrated);
 
+  const [completedDownloads, setCompletedDownloads] = useState(0);
+  const downloads = useBookDownloads(storage, books, async (book, pages) => {
+    await handleAddEpubBook(book, pages);
+    if (spaceActive.current) setCompletedDownloads(value => value + 1);
+  }, libraryStatus === 'ready');
+
+  const renderBookDetails: RenderCommunityBookDetails = (book, back, exit, openReviews) => {
+    const read = async (id: string) => { if (await handleOpenBook(id)) exit(); };
+    const prepare = async (local: Book) => { if (await handlePrepareReadingCopy(local)) exit(); };
+    const ratings = (source: Book | CatalogBook) => <BookRatingEntry source={source} library={books}
+      userId={user?.id} signIn={handleGoogleSignIn} resolveBook={resolveCommunityBook} sharedEntry={book} onReviews={() => openReviews(book)} />;
+    return <CommunityBookDetails key={book.book_key} book={book} books={books} loadAdded={loadAdded} onBack={back}
+      renderLibrary={local => <LibraryBookDetails key={local.id} selectedBook={local} libraryStatus={libraryStatus}
+        available={availableBookIds.includes(local.id)} openingBookId={openingBookId}
+        renderCommunity={ratings} globalCoverStyle={settings.defaultCoverStyle || 'image'} onOpenBook={read}
+        onPrepareReadingCopy={prepare} onSetBookFinished={handleSetBookFinished}
+        onUpdateBookCover={handleUpdateBookCover} onRemoveBook={id => handleRemoveBooks([id])}
+        bottomInset={insets.bottom} onBack={back} />}
+      renderBrowse={catalog => <BrowseBooksScreen key={catalog.id} embedded initialBook={catalog}
+        storage={storage} sourceSettings={epubSources} downloads={downloads} books={books} availableBookIds={availableBookIds}
+        viewMode="grid" gridColumns={2} onViewModeChange={() => {}} onGridColumnsChange={() => {}}
+        onAddEpubBook={handleAddEpubBook} onOpenBook={read} renderCommunity={ratings} showToast={showToast} onClose={back} />} />;
+  };
+
   // ---- Layout ----
   const reading = activeTab === 'reading';
   const showingAccount = activeTab === 'profile' && accountOpen;
@@ -914,13 +942,14 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       <View style={[styles.main, (activeTab === 'library' || activeTab === 'profile') && { paddingHorizontal: 0 }, { paddingTop: topPad, paddingBottom: reading ? 0 : 0 }]}>
         <View style={{ flex: activeTab === 'library' ? 1 : 0, display: activeTab === 'library' ? 'flex' : 'none' }} accessibilityElementsHidden={activeTab !== 'library'} importantForAccessibility={activeTab === 'library' ? 'auto' : 'no-hide-descendants'}>
           <LibraryView
+            downloads={downloads} completedDownloads={completedDownloads}
             visible={activeTab === 'library'}
             showTodayReading={settings.showTodayReading}
             showContinueReading={settings.showContinueReading}
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
-            renderCommunity={book => <BookRatingEntry key={book.id} source={book} library={books} userId={user?.id} resolveBook={resolveCommunityBook} signIn={handleGoogleSignIn} />}
+            renderCommunity={book => <BookRatingEntry key={book.id} source={book} library={books} renderBookDetails={renderBookDetails} userId={user?.id} resolveBook={resolveCommunityBook} signIn={handleGoogleSignIn} />}
             sourceSettings={epubSources}
             bookmarkCount={bookmarks.length}
             onOpenBookmarks={() => setLibraryBookmarksOpen(true)}
@@ -940,7 +969,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onIncomingBookSaved={id => { if (activeTab === 'library') setBookDetailsId(id); }}
             incomingPaused={accountOpen || communityOpen || isSearchOpen || dictionaryState.isOpen || libraryBookmarksOpen || syncReviewOpen || !!upgradeDraft}
             onSetBookFinished={handleSetBookFinished}
-            onPrepareReadingCopy={handlePrepareReadingCopy}
+            onPrepareReadingCopy={async book => { await handlePrepareReadingCopy(book); }}
             onRestoreImportedProgress={handleRestoreImportedProgress}
             onReimportRecoveryBook={handleReimportRecoveryBook}
             onUpdateBookCover={handleUpdateBookCover}
@@ -1014,7 +1043,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onJumpToReader={handleJumpToReader}
             onAddReflectionNote={handleAddReflectionNote}
             onDeleteHighlight={handleDeleteHighlight}
-            renderListAction={entry => <NotebookListEntry library={books} entry={entry} userId={user?.id} signIn={handleGoogleSignIn} />}
+            renderListAction={entry => <NotebookListEntry renderBookDetails={renderBookDetails} library={books} entry={entry} userId={user?.id} signIn={handleGoogleSignIn} />}
             onOpenFlashcard={(item) => setFlashcardItem(item)}
             showToast={showToast}
             bottomInset={insets.bottom}
@@ -1045,7 +1074,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             showToast={showToast}
           />
         )}
-        {activeTab === 'profile' && !accountOpen && <ReaderProfilePage openLibraryBook={handleSelectBookDetails} library={books} userId={user?.id} signIn={handleGoogleSignIn}
+        {activeTab === 'profile' && !accountOpen && <ReaderProfilePage renderBookDetails={renderBookDetails} library={books} userId={user?.id} signIn={handleGoogleSignIn}
           close={() => setActiveTab('library')} shelf={{
             current: continueReadingBook(books, new Set(availableBookIds)),
             bookStatus: libraryStatus, noteStatus: highlightArchive.status,
@@ -1113,7 +1142,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
           setLibraryBookmarksOpen(false); void handleJumpToReader(bookmark.bookId, bookmark.pageNumber, bookmark.anchor);
         }}
       />}
-      {communityOpen && <CommunityHome openLibraryBook={id => { setCommunityOpen(false); handleSelectBookDetails(id); }} library={books} userId={user?.id} signIn={handleGoogleSignIn} close={() => setCommunityOpen(false)} />}
+      {communityOpen && <CommunityHome renderBookDetails={renderBookDetails} library={books} userId={user?.id} signIn={handleGoogleSignIn} close={() => setCommunityOpen(false)} />}
       {syncReviewOpen && <SyncReviewModal conflicts={accountSync.status.conflicts} onClose={() => setSyncReviewOpen(false)} onResolve={async (record, choice) => {
         await cloud.sync.resolve(record.kind, record.id, record.token, record.account.revision, choice); accountSync.retry();
       }} />}

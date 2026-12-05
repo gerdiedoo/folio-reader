@@ -1,86 +1,79 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { useAppTheme } from '../AppTheme';
-import { loadCatalogBookDetails, loadDiscoveryDetails, type CatalogBook } from '../lib/catalog';
-import type { SharedBook } from '../lib/communityBooks';
-import { type } from '../theme';
+import type { CatalogBook } from '../lib/catalog';
+import { sharedBook, type SharedBook } from '../lib/communityBooks';
+import { discoveryMatchUrl, matchingDiscoveryWork, parseDiscoveryPage } from '../lib/openLibraryMetadata';
+import { requestOpenLibrary } from '../lib/openLibraryRequest';
 import type { Book } from '../types';
-import { BookDescription } from './BookDescription';
-import { ExpandableCover } from './BookCover';
 import { Icon } from './ui/Icon';
 
-export function CommunityBookDetails({ book, local, onOpenLibrary, onReviews }: {
-  book: SharedBook; local?: Book; onOpenLibrary?: () => void; onReviews(): void;
+export type RenderCommunityBookDetails = (book: SharedBook, back: () => void, exit: () => void, reviews: (book: SharedBook) => void) => React.ReactNode;
+
+export function CommunityBookDetails({ book, books, loadAdded, onBack, renderLibrary, renderBrowse }: {
+  book: SharedBook;
+  books: readonly Book[];
+  loadAdded(): Promise<Record<string, string>>;
+  onBack(): void;
+  renderLibrary(book: Book): React.ReactNode;
+  renderBrowse(book: CatalogBook): React.ReactNode;
 }) {
   const palette = useAppTheme();
-  const { width, fontScale } = useWindowDimensions();
-  const [retry, setRetry] = useState(0);
-  const [details, setDetails] = useState<CatalogBook>();
-  const [error, setError] = useState(false);
+  const [added, setAdded] = useState<Record<string, string>>();
+  const [catalog, setCatalog] = useState<CatalogBook>();
   const workId = /^openlibrary-(OL\d+W)$/.exec(book.book_key)?.[1];
-  const gutenbergId = /^gutenberg-(\d+)$/.exec(book.book_key)?.[1];
-  const source = useMemo<CatalogBook | undefined>(() => {
-    if (!workId && !gutenbergId) return undefined;
+  const fallback = useMemo<CatalogBook>(() => {
+    const gutenbergId = /^gutenberg-(\d+)$/.exec(book.book_key)?.[1];
+    const base = { id: book.book_key, title: book.title, author: book.author, coverUrl: '', epubUrl: '', subjects: [], downloads: 0 };
     return {
-      id: book.book_key, title: book.title, author: book.author, coverUrl: local?.coverUrl
-        || (gutenbergId ? `https://www.gutenberg.org/cache/epub/${gutenbergId}/pg${gutenbergId}.cover.medium.jpg` : ''),
-      epubUrl: '', downloads: 0, subjects: [],
-      ...(workId ? { source: 'openlibrary', catalogKind: 'work', openLibraryWorkId: workId } : { source: 'gutenberg' }),
+      ...base, catalogKind: 'work',
+      ...(workId && { source: 'openlibrary', openLibraryWorkId: workId }),
+      ...(gutenbergId && { epubEditions: [{ ...base, source: 'gutenberg',
+        coverUrl: `https://www.gutenberg.org/cache/epub/${gutenbergId}/pg${gutenbergId}.cover.medium.jpg` }] }),
     };
-  }, [book.book_key, book.title, book.author, local?.coverUrl, workId, gutenbergId]);
-  const shouldLoad = !!source && !local?.annotation?.trim();
+  }, [book.book_key, book.title, book.author, workId]);
+  const keys = [book.book_key, catalog?.id].filter((key): key is string => !!key);
+  const linked = books.find(item => keys.includes(sharedBook(item, added).book_key)
+    || keys.includes(sharedBook(item).book_key)
+    || keys.some(key => added?.[key] === item.id || !!item.readingCopyOf && added?.[key] === item.readingCopyOf));
+  const matches = linked || !added ? [] : books.filter(item => {
+    const knownWork = /^openlibrary-OL\d+W$/.test(sharedBook(item, added).book_key);
+    if (knownWork && (workId || catalog?.openLibraryWorkId)) return false;
+    return matchingDiscoveryWork(catalog ?? fallback, {
+      ...fallback, id: item.id, title: item.title, author: item.author,
+      openLibraryWorkId: undefined, epubEditions: undefined,
+    });
+  });
+  const local = linked ?? (matches.length === 1 ? matches[0] : undefined);
 
   useEffect(() => {
-    if (!source || !shouldLoad) return;
-    const request = new AbortController();
-    setError(false);
-    const load = workId ? loadDiscoveryDetails : loadCatalogBookDetails;
-    void load(source, request.signal).then(value => {
-      if (!request.signal.aborted) setDetails(value);
-    }, () => {
-      if (!request.signal.aborted) setError(true);
-    });
-    return () => request.abort();
-  }, [source, workId, shouldLoad, retry]);
+    let active = true;
+    void loadAdded().then(value => { if (active) setAdded(value); }, () => { if (active) setAdded({}); });
+    return () => { active = false; };
+  }, [loadAdded]);
 
-  return <View style={styles.body}>
-    <View style={[styles.hero, (width < 340 || fontScale > 1.4) && styles.stacked]}>
-      <ExpandableCover book={{
-        title: book.title, author: book.author,
-        coverUrl: local?.coverUrl || details?.coverUrl || source?.coverUrl || '',
-        coverTint: local?.coverTint, coverAlt: 'Cover of ' + book.title,
-      }} style={local?.coverStyle ?? 'image'} containerStyle={{ width: Math.min(138, width * 0.34), aspectRatio: 2 / 3 }} />
-      <View style={styles.copy}>
-        <Text accessibilityRole="header" style={[type.headlineLg, { color: palette.onSurface }]}>{book.title}</Text>
-        {!!book.author && <Text style={[type.bodyMd, { color: palette.muted }]}>{book.author}</Text>}
-      </View>
-    </View>
+  const shouldResolve = !catalog && !local && !!added;
+  useEffect(() => {
+    if (!shouldResolve) return;
+    const controller = new AbortController();
+    void requestOpenLibrary(discoveryMatchUrl([fallback]), controller.signal, { timeoutMs: 5000, attempts: 1 }).then(value => {
+      if (controller.signal.aborted) return;
+      const matches = parseDiscoveryPage(value).books;
+      const exact = workId ? matches.find(candidate => candidate.openLibraryWorkId === workId) : undefined;
+      const matching = workId ? [] : matches.filter(candidate => matchingDiscoveryWork(candidate, fallback));
+      const resolved = exact ?? (matching.length === 1 ? matching[0] : undefined);
+      setCatalog(resolved ? { ...resolved, ...(fallback.epubEditions && { epubEditions: fallback.epubEditions }) } : fallback);
+    }).catch(() => { if (!controller.signal.aborted) setCatalog(fallback); });
+    return () => controller.abort();
+  }, [fallback, shouldResolve, workId]);
 
-    <View style={styles.copy}>
-      <Text accessibilityRole="header" style={[type.headlineSm, { color: palette.onSurface }]}>About this book</Text>
-      <BookDescription value={local?.annotation?.trim() || details?.description}
-        emptyText={error ? 'The description is temporarily unavailable.' : shouldLoad && !details ? 'Loading description…' : 'No description is available.'} />
-      {error && <Pressable accessibilityRole="button" onPress={() => setRetry(count => count + 1)} style={styles.action}>
-        <Text style={[type.labelLg, { color: palette.primary }]}>Retry description</Text>
-      </Pressable>}
-    </View>
-
-    {onOpenLibrary && <Pressable accessibilityRole="button" onPress={onOpenLibrary}
-      style={[styles.action, { backgroundColor: palette.surfaceContainer }]}>
-      <Icon name="menu_book" size={20} color={palette.primary} />
-      <Text style={[type.labelLg, { color: palette.primary }]}>Open in Library</Text>
-    </Pressable>}
-    <Pressable accessibilityRole="button" onPress={onReviews} style={[styles.action, { backgroundColor: palette.surfaceContainer }]}>
-      <Text style={[type.labelLg, { color: palette.primary }]}>Ratings and reviews</Text>
-      <Icon name="chevron_right" size={20} color={palette.primary} />
+  if (local) return <>{renderLibrary(local)}</>;
+  if (catalog) return <>{renderBrowse(catalog)}</>;
+  return <View style={{ flex: 1, paddingHorizontal: 16 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack}
+      style={{ alignSelf: 'flex-start', padding: 12 }}>
+      <Icon name="arrow_back" size={22} color={palette.onSurface} />
     </Pressable>
+    <ActivityIndicator accessibilityLabel="Loading book details" color={palette.primary} />
   </View>;
 }
-
-const styles = StyleSheet.create({
-  body: { gap: 18 },
-  hero: { flexDirection: 'row', alignItems: 'center', gap: 18 },
-  stacked: { flexDirection: 'column', alignItems: 'stretch' },
-  copy: { flexShrink: 1, minWidth: 0, gap: 6 },
-  action: { minHeight: 48, padding: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12 },
-});

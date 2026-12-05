@@ -1,5 +1,5 @@
 import { formatAddedDate } from '../lib/addedDate';
-import { useBookDownloads } from '../lib/useBookDownloads';
+import type { DownloadControls } from './DownloadQueue';
 import { DownloadQueue } from './DownloadQueue';
 import { isBookFinished } from '../lib/bookStatus';
 import * as DocumentPicker from 'expo-document-picker';
@@ -44,6 +44,8 @@ import { renderShelfChip, renderShelfSort, renderShelfViewOptions, shelfStyles }
 import type { EpubSourceControls } from '../lib/epubSourcePreferences';
 
 interface LibraryViewProps {
+  downloads?: DownloadControls;
+  completedDownloads?: number;
   renderCommunity?: (book: Book | CatalogBook) => React.ReactNode;
   sourceSettings?: EpubSourceControls;
   visible?: boolean;
@@ -126,7 +128,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   libraryStatus,
   openingBookId,
   recoveryBooks,
-  selectedBookId, showBookActions, closeBookActions,
+  selectedBookId, showBookActions, closeBookActions, downloads, completedDownloads = 0,
   readingGoal,
   globalCoverStyle,
   onOpenBook,
@@ -262,11 +264,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     book = { ...book, addedAt: book.addedAt || new Date().toISOString() };
     await onAddEpubBook(book, pages);
     if (!libraryMounted.current) return;
+    showNewBook();
+  };
+  const showNewBook = () => {
     changeView({ query: '', filter: 'all', sort: 'recent' });
     setSearchOpen(false);
     setSelection(null);
   };
-  const downloads = useBookDownloads(storage, books, addToLibrary, libraryStatus === 'ready');
+  const previousDownloads = useRef(completedDownloads);
+  useEffect(() => {
+    if (previousDownloads.current === completedDownloads) return;
+    previousDownloads.current = completedDownloads;
+    showNewBook();
+  }, [completedDownloads]);
   const incoming = useIncomingEpub({
     storage, enabled: libraryStatus === 'ready' && !incomingPaused && !importing && !reimportingId && !editing && !removingBook && !removingSelection,
     commit: addToLibrary, restore: onRestoreImportedProgress,
@@ -335,165 +345,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   // The download controller remains alive while the expensive shelf is hidden.
   if (!isVisible) return null;
 
-  if (selectedBook) {
-    const status = libraryBookStatus(selectedBook);
-    const canRead = libraryStatus === 'ready' && available.has(selectedBook.id);
-    const genres = selectedBook.genres?.filter(Boolean) ?? [];
-
-    return (
-      <View style={styles.detailsPage}>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.detailsPageContent} showsVerticalScrollIndicator={false}>
-          <IncomingEpubStatus state={incoming} />
-          <View style={[styles.detailsHero, summaryStacked && { flexDirection: 'column', alignItems: 'flex-start' }]}>
-            <ExpandableCover book={selectedBook} style={selectedBook.coverStyle || globalCoverStyle}
-              containerStyle={{ width: Math.min(168, width * 0.33), aspectRatio: 2 / 3 }} />
-            <View style={{ flexShrink: 1, gap: 5, alignItems: 'flex-start' }}>
-              <Text accessibilityRole="header" style={styles.detailsTitle}>{selectedBook.title}</Text>
-              <Text style={styles.detailsAuthor}>{selectedBook.author}</Text>
-              {renderCommunity?.(selectedBook)}
-            </View>
-          </View>
-
-          {!canRead && <Text style={styles.emptyBody}>{libraryStatus === 'loading' ? 'Checking the saved reading files…'
-            : libraryStatus === 'error' ? 'Your saved library could not be loaded. Restart Folio before making changes.'
-            : 'The reading text is not saved on this device. Return to Library and import the EPUB to read it here.'}</Text>}
-
-          <View style={styles.detailsPageSection}>
-            <View style={styles.detailsSectionHeader}>
-              <Text style={styles.detailsProgressPercent}>{displayedBookProgress(selectedBook)}% <Text style={styles.detailsProgressCaption}>read</Text></Text>
-              <Text style={styles.detailsProgressCaption}>Passage {selectedBook.currentPage.toLocaleString()} of {selectedBook.totalPages.toLocaleString()}</Text>
-            </View>
-            <ProgressBar percent={displayedBookProgress(selectedBook)} height={6} />
-            <View style={{ alignItems: 'flex-start' }}>
-              {onSetBookFinished && <Pressable accessibilityRole="button" accessibilityLabel={isBookFinished(selectedBook) ? 'Mark book as reading' : 'Mark book as finished'} style={[styles.smallAction, { flexDirection: 'row', gap: 7 }]} onPress={() => void onSetBookFinished(selectedBook.id, !isBookFinished(selectedBook))}><Icon name="check_circle" size={16} color={colors.primary} /><Text style={{ ...type.labelMd, color: colors.primary }}>{isBookFinished(selectedBook) ? 'Mark as reading' : 'Mark as finished'}</Text></Pressable>}
-              {onPrepareReadingCopy && selectedBook.contentVersion !== 2 && <Pressable accessibilityRole="button" accessibilityLabel="Prepare updated reading copy" disabled={!selectedBook.fileLocation} accessibilityState={{ disabled: !selectedBook.fileLocation }} onPress={() => void onPrepareReadingCopy(selectedBook)} style={styles.smallAction}><Text style={{ ...type.labelSm, color: colors.primary }}>Prepare updated reading copy</Text></Pressable>}
-            </View>
-          </View>
-
-          <View>
-            <Text accessibilityRole="header" style={styles.detailsSectionTitle}>About this book</Text>
-            <View style={styles.detailsInfoList}>
-              <View style={styles.detailsInfoRow}>
-                <Text style={styles.detailsLabel}>Author</Text>
-                <Text style={styles.detailsValue}>{selectedBook.author}</Text>
-              </View>
-              <View style={styles.detailsInfoRow}>
-                <Text style={styles.detailsLabel}>Length</Text>
-                <Text style={styles.detailsValue}>{selectedBook.totalPages.toLocaleString()} {selectedBook.totalPages === 1 ? 'passage' : 'passages'}</Text>
-              </View>
-              <View style={styles.detailsInfoRow}>
-                <Text style={styles.detailsLabel}>Status</Text><Text style={styles.detailsValue}>{status}</Text>
-              </View>
-              <Pressable onPress={() => setShowDiagnostics(value => !value)} accessibilityRole="button" accessibilityLabel="Technical book details" accessibilityState={{ expanded: showDiagnostics }} style={styles.smallAction}>
-                <Text style={styles.reset}>{showDiagnostics ? 'Hide technical details' : 'Technical details'}</Text>
-              </Pressable>
-              {showDiagnostics && <View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Genres</Text>
-                  <Text style={styles.detailsValue}>{genres.length ? genres.join(', ') : 'Not provided'}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Current chapter</Text>
-                  <Text style={styles.detailsValue} numberOfLines={2}>{selectedBook.currentChapter || 'Not started'}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Time remaining</Text>
-                  <Text style={styles.detailsValue}>{selectedBook.minutesLeft} min</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Date added</Text>
-                  <Text style={styles.detailsValue}>{formatAddedDate(selectedBook.addedAt, selectedBook.id)}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Last read</Text>
-                  <Text style={styles.detailsValue}>{formatLastRead(selectedBook.lastOpened)}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Document language</Text>
-                  <Text style={styles.detailsValue}>{selectedBook.documentLanguage || 'Not provided'}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>File format</Text>
-                  <Text style={styles.detailsValue}>{selectedBook.fileFormat || 'Unknown'}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>File size</Text>
-                  <Text style={styles.detailsValue}>{formatFileSize(selectedBook.fileSizeBytes)}</Text>
-                </View>
-
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>EPUB identifier</Text>
-                  <Text selectable style={styles.detailsValue}>{selectedBook.documentIdentifier || 'Not provided'}</Text>
-                </View>
-                <View style={styles.detailsInfoRow}>
-                  <Text style={styles.detailsLabel}>Folio file ID</Text>
-                  <Text selectable style={styles.detailsValue}>{selectedBook.id}</Text>
-                </View>
-                <View style={[styles.detailsInfoRow, styles.detailsInfoRowLast]}>
-                  <Text style={styles.detailsLabel}>Document file location</Text>
-                  <Text selectable numberOfLines={4} style={styles.detailsValue}>
-                    {selectedBook.fileLocation || 'Unavailable'}
-                  </Text>
-                </View>
-              </View>}
-            </View>
-          </View>
-
-          {!!selectedBook.annotation?.trim() && <View style={{ gap: 8 }}>
-            <Text accessibilityRole="header" style={styles.detailsSectionTitle}>Description</Text>
-            <BookDescription value={selectedBook.annotation} textStyle={styles.detailsAnnotation} />
-          </View>}
-        </ScrollView>
-        <View style={[styles.detailsFooter, { paddingBottom: Math.max(10, bottomInset) }]}>
-          <Pressable
-            onPress={() => {
-              if (!canRead || openingBookId === selectedBook.id) return;
-              const bookId = selectedBook.id;
-              onOpenBook(bookId);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={canRead ? `Read ${selectedBook.title}` : 'Reading text unavailable'}
-            disabled={!canRead || openingBookId === selectedBook.id}
-            accessibilityState={{ disabled: !canRead || openingBookId === selectedBook.id, ...(openingBookId === selectedBook.id ? { busy: true } : {}) }}
-            style={[styles.detailsReadButton, !canRead && { opacity: 0.55 }]}
-          >
-            <Icon name="menu_book" size={19} color={colors.onPrimaryContainer} />
-            <Text style={styles.detailsReadButtonText}>
-              {openingBookId === selectedBook.id ? 'Opening…' : !canRead ? (libraryStatus === 'loading' ? 'Checking saved text…' : 'Text unavailable on this device')
-                : isBookFinished(selectedBook) ? 'Open book'
-                : hasReadingHistory(selectedBook)
-                ? 'Continue reading'
-                : 'Start reading'}
-            </Text>
-          </Pressable>
-        </View>
-        {showBookActions && <ModalShell align="bottom" onClose={() => closeBookActions?.()} cardStyle={{ padding: 16 }}>
-          <Pressable
-            onPress={() => {
-              closeBookActions?.();
-              setEditing(selectedBook);
-              onSelectBook(null);
-            }}
-            disabled={libraryStatus !== 'ready'}
-            accessibilityRole="button"
-            accessibilityLabel={`Edit book ${selectedBook.title}`}
-            accessibilityState={{ disabled: libraryStatus !== 'ready' }}
-            style={styles.detailsCustomizeButton}
-          >
-            <Icon name="edit" size={14} color={colors.primary} />
-            <Text style={styles.detailsCustomizeText}>Edit book</Text>
-          </Pressable>
-          <Pressable onPress={() => { closeBookActions?.(); if (libraryStatus === 'ready') setRemovingBook(selectedBook); }} disabled={libraryStatus !== 'ready'} accessibilityRole="button" accessibilityLabel={`Manage removal of ${selectedBook.title}`} style={styles.removeBtn}>
-            <Text style={styles.removeText}>Remove book from Library</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={closeBookActions} style={styles.smallAction}>
-            <Text style={styles.detailsLabel}>Cancel</Text>
-          </Pressable>
-        </ModalShell>}
-        {removalDialog}
-      </View>
-    );
-  }
+  if (selectedBook) return renderLibraryDetails({
+    selectedBook, libraryStatus, available: available.has(selectedBook.id), renderCommunity,
+    globalCoverStyle, onOpenBook, openingBookId, onSetBookFinished, onPrepareReadingCopy, bottomInset,
+    showBookActions, closeBookActions, showDiagnostics, setShowDiagnostics, removalDialog,
+    incomingStatus: <IncomingEpubStatus state={incoming} />,
+    onEdit: () => { setEditing(selectedBook); onSelectBook(null); },
+    onRemove: () => setRemovingBook(selectedBook),
+  }, styles, colors, width, summaryStacked);
 
   const renderBook = (b: Book) => (
             <View key={b.id} style={viewMode === 'grid' ? { width: cardWidth } : { width: '100%' }}>
@@ -840,6 +699,213 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   </>;
 };
 
+type LibraryDetailsProps = Pick<LibraryViewProps, 'libraryStatus' | 'renderCommunity' | 'globalCoverStyle' | 'onOpenBook' | 'openingBookId' | 'onSetBookFinished' | 'onPrepareReadingCopy' | 'bottomInset' | 'showBookActions' | 'closeBookActions'> & {
+  selectedBook: Book;
+  available: boolean;
+  showDiagnostics: boolean;
+  setShowDiagnostics: React.Dispatch<React.SetStateAction<boolean>>;
+  incomingStatus?: React.ReactNode;
+  removalDialog?: React.ReactNode;
+  onEdit(): void;
+  onRemove(): void;
+};
+function renderLibraryDetails({
+  selectedBook, libraryStatus, available, renderCommunity, globalCoverStyle, onOpenBook, openingBookId,
+  onSetBookFinished, onPrepareReadingCopy, bottomInset, showBookActions, closeBookActions,
+  showDiagnostics, setShowDiagnostics, incomingStatus, removalDialog, onEdit, onRemove,
+}: LibraryDetailsProps, styles: ReturnType<typeof createStyles>, colors: AppPalette, width: number, summaryStacked: boolean) {
+  const status = libraryBookStatus(selectedBook);
+  const canRead = libraryStatus === 'ready' && available;
+  const genres = selectedBook.genres?.filter(Boolean) ?? [];
+
+  return (
+    <View style={styles.detailsPage}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.detailsPageContent} showsVerticalScrollIndicator={false}>
+        {incomingStatus}
+        <View style={[styles.detailsHero, summaryStacked && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+          <ExpandableCover book={selectedBook} style={selectedBook.coverStyle || globalCoverStyle}
+            containerStyle={{ width: Math.min(168, width * 0.33), aspectRatio: 2 / 3 }} />
+          <View style={{ flexShrink: 1, gap: 5, alignItems: 'flex-start' }}>
+            <Text accessibilityRole="header" style={styles.detailsTitle}>{selectedBook.title}</Text>
+            <Text style={styles.detailsAuthor}>{selectedBook.author}</Text>
+            {renderCommunity?.(selectedBook)}
+          </View>
+        </View>
+
+        {!canRead && <Text style={styles.emptyBody}>{libraryStatus === 'loading' ? 'Checking the saved reading files…'
+          : libraryStatus === 'error' ? 'Your saved library could not be loaded. Restart Folio before making changes.'
+          : 'The reading text is not saved on this device. Return to Library and import the EPUB to read it here.'}</Text>}
+
+        <View style={styles.detailsPageSection}>
+          <View style={styles.detailsSectionHeader}>
+            <Text style={styles.detailsProgressPercent}>{displayedBookProgress(selectedBook)}% <Text style={styles.detailsProgressCaption}>read</Text></Text>
+            <Text style={styles.detailsProgressCaption}>Passage {selectedBook.currentPage.toLocaleString()} of {selectedBook.totalPages.toLocaleString()}</Text>
+          </View>
+          <ProgressBar percent={displayedBookProgress(selectedBook)} height={6} />
+          <View style={{ alignItems: 'flex-start' }}>
+            {onSetBookFinished && <Pressable accessibilityRole="button" accessibilityLabel={isBookFinished(selectedBook) ? 'Mark book as reading' : 'Mark book as finished'} style={[styles.smallAction, { flexDirection: 'row', gap: 7 }]} onPress={() => void onSetBookFinished(selectedBook.id, !isBookFinished(selectedBook))}><Icon name="check_circle" size={16} color={colors.primary} /><Text style={{ ...type.labelMd, color: colors.primary }}>{isBookFinished(selectedBook) ? 'Mark as reading' : 'Mark as finished'}</Text></Pressable>}
+            {onPrepareReadingCopy && selectedBook.contentVersion !== 2 && <Pressable accessibilityRole="button" accessibilityLabel="Prepare updated reading copy" disabled={!selectedBook.fileLocation} accessibilityState={{ disabled: !selectedBook.fileLocation }} onPress={() => void onPrepareReadingCopy(selectedBook)} style={styles.smallAction}><Text style={{ ...type.labelSm, color: colors.primary }}>Prepare updated reading copy</Text></Pressable>}
+          </View>
+        </View>
+
+        <View>
+          <Text accessibilityRole="header" style={styles.detailsSectionTitle}>About this book</Text>
+          <View style={styles.detailsInfoList}>
+            <View style={styles.detailsInfoRow}>
+              <Text style={styles.detailsLabel}>Author</Text>
+              <Text style={styles.detailsValue}>{selectedBook.author}</Text>
+            </View>
+            <View style={styles.detailsInfoRow}>
+              <Text style={styles.detailsLabel}>Length</Text>
+              <Text style={styles.detailsValue}>{selectedBook.totalPages.toLocaleString()} {selectedBook.totalPages === 1 ? 'passage' : 'passages'}</Text>
+            </View>
+            <View style={styles.detailsInfoRow}>
+              <Text style={styles.detailsLabel}>Status</Text><Text style={styles.detailsValue}>{status}</Text>
+            </View>
+            <Pressable onPress={() => setShowDiagnostics(value => !value)} accessibilityRole="button" accessibilityLabel="Technical book details" accessibilityState={{ expanded: showDiagnostics }} style={styles.smallAction}>
+              <Text style={styles.reset}>{showDiagnostics ? 'Hide technical details' : 'Technical details'}</Text>
+            </Pressable>
+            {showDiagnostics && <View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Genres</Text>
+                <Text style={styles.detailsValue}>{genres.length ? genres.join(', ') : 'Not provided'}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Current chapter</Text>
+                <Text style={styles.detailsValue} numberOfLines={2}>{selectedBook.currentChapter || 'Not started'}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Time remaining</Text>
+                <Text style={styles.detailsValue}>{selectedBook.minutesLeft} min</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Date added</Text>
+                <Text style={styles.detailsValue}>{formatAddedDate(selectedBook.addedAt, selectedBook.id)}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Last read</Text>
+                <Text style={styles.detailsValue}>{formatLastRead(selectedBook.lastOpened)}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Document language</Text>
+                <Text style={styles.detailsValue}>{selectedBook.documentLanguage || 'Not provided'}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>File format</Text>
+                <Text style={styles.detailsValue}>{selectedBook.fileFormat || 'Unknown'}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>File size</Text>
+                <Text style={styles.detailsValue}>{formatFileSize(selectedBook.fileSizeBytes)}</Text>
+              </View>
+
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>EPUB identifier</Text>
+                <Text selectable style={styles.detailsValue}>{selectedBook.documentIdentifier || 'Not provided'}</Text>
+              </View>
+              <View style={styles.detailsInfoRow}>
+                <Text style={styles.detailsLabel}>Folio file ID</Text>
+                <Text selectable style={styles.detailsValue}>{selectedBook.id}</Text>
+              </View>
+              <View style={[styles.detailsInfoRow, styles.detailsInfoRowLast]}>
+                <Text style={styles.detailsLabel}>Document file location</Text>
+                <Text selectable numberOfLines={4} style={styles.detailsValue}>
+                  {selectedBook.fileLocation || 'Unavailable'}
+                </Text>
+              </View>
+            </View>}
+          </View>
+        </View>
+
+        {!!selectedBook.annotation?.trim() && <View style={{ gap: 8 }}>
+          <Text accessibilityRole="header" style={styles.detailsSectionTitle}>Description</Text>
+          <BookDescription value={selectedBook.annotation} textStyle={styles.detailsAnnotation} />
+        </View>}
+      </ScrollView>
+      <View style={[styles.detailsFooter, { paddingBottom: Math.max(10, bottomInset) }]}>
+        <Pressable
+          onPress={() => {
+            if (!canRead || openingBookId === selectedBook.id) return;
+            const bookId = selectedBook.id;
+            onOpenBook(bookId);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={canRead ? `Read ${selectedBook.title}` : 'Reading text unavailable'}
+          disabled={!canRead || openingBookId === selectedBook.id}
+          accessibilityState={{ disabled: !canRead || openingBookId === selectedBook.id, ...(openingBookId === selectedBook.id ? { busy: true } : {}) }}
+          style={[styles.detailsReadButton, !canRead && { opacity: 0.55 }]}
+        >
+          <Icon name="menu_book" size={19} color={colors.onPrimaryContainer} />
+          <Text style={styles.detailsReadButtonText}>
+            {openingBookId === selectedBook.id ? 'Opening…' : !canRead ? (libraryStatus === 'loading' ? 'Checking saved text…' : 'Text unavailable on this device')
+              : isBookFinished(selectedBook) ? 'Open book'
+              : hasReadingHistory(selectedBook)
+              ? 'Continue reading'
+              : 'Start reading'}
+          </Text>
+        </Pressable>
+      </View>
+      {showBookActions && <ModalShell align="bottom" onClose={() => closeBookActions?.()} cardStyle={{ padding: 16 }}>
+        <Pressable
+          onPress={() => {
+            closeBookActions?.();
+            onEdit();
+          }}
+          disabled={libraryStatus !== 'ready'}
+          accessibilityRole="button"
+          accessibilityLabel={`Edit book ${selectedBook.title}`}
+          accessibilityState={{ disabled: libraryStatus !== 'ready' }}
+          style={styles.detailsCustomizeButton}
+        >
+          <Icon name="edit" size={14} color={colors.primary} />
+          <Text style={styles.detailsCustomizeText}>Edit book</Text>
+        </Pressable>
+        <Pressable onPress={() => { closeBookActions?.(); if (libraryStatus === 'ready') onRemove(); }} disabled={libraryStatus !== 'ready'} accessibilityRole="button" accessibilityLabel={`Manage removal of ${selectedBook.title}`} style={styles.removeBtn}>
+          <Text style={styles.removeText}>Remove book from Library</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={closeBookActions} style={styles.smallAction}>
+          <Text style={styles.detailsLabel}>Cancel</Text>
+        </Pressable>
+      </ModalShell>}
+      {removalDialog}
+    </View>
+  );
+}
+
+export function LibraryBookDetails({ onBack, onUpdateBookCover, onRemoveBook, ...props }: Omit<LibraryDetailsProps,
+  'showBookActions' | 'closeBookActions' | 'showDiagnostics' | 'setShowDiagnostics' | 'removalDialog' | 'onEdit' | 'onRemove'> &
+  Pick<LibraryViewProps, 'onUpdateBookCover' | 'onRemoveBook'> & { onBack(): void }) {
+  const colors = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { width, fontScale } = useWindowDimensions();
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showBookActions, setBookActions] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const book = props.selectedBook;
+  return <View style={styles.detailsPage}>
+    <View style={styles.detailsNavigation}>
+      <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back" style={styles.smallAction}>
+        <Icon name="arrow_back" size={24} color={colors.onSurface} />
+      </Pressable>
+      <Pressable onPress={() => setBookActions(true)} accessibilityRole="button" accessibilityLabel="Book actions" style={styles.smallAction}>
+        <Icon name="more_horiz" size={24} color={colors.onSurface} />
+      </Pressable>
+    </View>
+    {renderLibraryDetails({
+      ...props, showDiagnostics, setShowDiagnostics, showBookActions, closeBookActions: () => setBookActions(false),
+      onEdit: () => setEditing(true), onRemove: () => setRemoving(true),
+      removalDialog: removing ? <BookRemovalDialog title={book.title} onClose={() => setRemoving(false)} onRemove={async () => {
+        const result = await onRemoveBook(book.id);
+        if (result.removed) onBack();
+        return result;
+      }} /> : null,
+    }, styles, colors, width, width < 350 || fontScale > 1.25)}
+    {editing && <CoverEditor book={book} globalStyle={props.globalCoverStyle}
+      onClose={() => setEditing(false)} onSave={draft => onUpdateBookCover(book.id, draft)} />}
+  </View>;
+}
+
 // ---------------------------------------------------------------------------
 // Cover editor
 // ---------------------------------------------------------------------------
@@ -1164,6 +1230,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     borderRadius: 8,
   },
   reimportBadgeText: { ...type.labelSm },
+  detailsNavigation: { minHeight: 64, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderSoft },
   detailsPage: { flex: 1, backgroundColor: colors.surface },
   detailsPageContent: { width: '100%', maxWidth: 768, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 8, paddingBottom: 20, gap: 20 },
   detailsHero: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingVertical: 8 },
