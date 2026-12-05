@@ -29,6 +29,15 @@ works in Expo Go; no custom native code.
    - the `exp://…/--/auth-callback` URL shown in the app's profile → setup guide (Expo Go)
 4. Enable the Google provider as described in that same guide.
 
+5. For Community, apply the [reader community migration](supabase/migrations/202612040001_community.sql) in the same project's SQL Editor. It adds profiles, reviews, lists, list comments and readlists. Publication requires a reader-chosen handle. Signed-in readers can view published content. Readlists start private and can be shared from **Library → Community → My profile**.
+
+6. Apply the [guest reviews migration](supabase/migrations/202612040002_guest_reviews.sql) after the Community migration. Guests can read published ratings and reviews under **Library → Community** or by tapping the rating count on a book. Main and Dev each show content from their own project.
+
+7. Apply the [list passages migration](supabase/migrations/202612040003_list_passages.sql) to enable sharing highlights and notes. In Notebook, choose **Add to list**, select the text to publish, and choose a list. Signed-in readers can see that copy. Its owner can remove it from the list.
+
+8. Apply the [reader profiles migration](supabase/migrations/202612040004_reader_profiles.sql) after the Community and list passages migrations. **Profile** shows followers, following, lists, published notes, liked books and reviews. Readers can publish or clear a current-book status. **Profile → Settings → Library** controls the Today’s reading and Continue reading cards.
+9. Apply the [threaded comments migration](supabase/migrations/202612050001_threaded_comments.sql) to enable replies on reader lists. Existing comments start as top-level comments. Removing a parent returns its direct replies to the top level of the same list.
+
 ## What changed from the web version
 
 | Web | Native |

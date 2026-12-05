@@ -62,7 +62,7 @@ def reveal_library_book(label):
         except AssertionError:node=None
         box=list(map(int,re.findall(r'\d+',node.get('bounds','')))) if node is not None else []
         tabs=[list(map(int,re.findall(r'\d+',item.get('bounds','')))) for item in nodes()
-              if item.get('content-desc') in ['Library','Reading','Notebook','Settings']]
+              if item.get('content-desc') in ['Library','Reading','Notebook','Profile']]
         tab_top=min((bounds[1] for bounds in tabs if len(bounds)==4 and bounds[1]>height*.5),default=None)
         point=exposed_book_point(box,width,height,tab_top) if len(box)==4 else None
         if point:
@@ -256,7 +256,7 @@ def tap_scrolled(label):
         box=lambda node:list(map(int,re.findall(r'\d+',node.get('bounds',''))))
         target=next((node for node in snapshot if label in [node.get('content-desc'),node.get('text')] and node.get('enabled')!='false'),None)
         bounds=box(target) if target is not None else []
-        tabs=[box(node) for node in snapshot if node.get('content-desc') in ['Library','Reading','Notebook','Settings']]
+        tabs=[box(node) for node in snapshot if node.get('content-desc') in ['Library','Reading','Notebook','Profile']]
         tab_top=min((b[1] for b in tabs if len(b)==4 and b[1]>height*.5),default=None)
         scrolls=[box(node) for node in snapshot if node.get('scrollable')=='true']
         scrolls=[b for b in scrolls if len(b)==4 and b[2]>b[0] and b[3]-b[1]>height*.15]
@@ -271,7 +271,7 @@ def check_book_editor():
     original=library_record()
     point=reveal_library_book('Folio device journey by Folio test fixture.')
     adb('shell','input','tap',*map(str,point));time.sleep(.4)
-    tap_scrolled('Edit book Folio device journey')
+    tap('Book actions');tap('Edit book Folio device journey')
     replace_editor_text('Book title','Edited Folio journey')
     adb('shell','input','keyevent','KEYCODE_BACK')
     replace_editor_text('Book author','Edited Folio author')
@@ -287,7 +287,7 @@ def check_book_editor():
     assert edited.get('coverStyle')=='typographic' and edited.get('coverTint')=='sage', 'Combined cover edit did not survive restart'
     screenshot('13-edited-book-after-restart')
     point=reveal_library_book('Edited Folio journey by Edited Folio author.')
-    adb('shell','input','tap',*map(str,point));time.sleep(.4);tap_scrolled('Edit book Edited Folio journey')
+    adb('shell','input','tap',*map(str,point));time.sleep(.4);tap('Book actions');tap('Edit book Edited Folio journey')
     replace_editor_text('Book title','Folio device journey')
     adb('shell','input','keyevent','KEYCODE_BACK')
     replace_editor_text('Book author','Folio test fixture')
@@ -392,7 +392,7 @@ def reader_colors(theme, surface, selected, ink, muted):
     raise AssertionError('Reader chrome did not follow '+theme+': '+json.dumps(last))
 
 def set_theme(name):
-    tap('Settings');tap('Themes');tap(name+' page theme');tap_scrolled('Keep Changes')
+    tap('Profile');tap('Settings');tap('Themes');tap(name+' page theme');tap_scrolled('Keep Changes')
 
 def check_reader_themes():
     point=reveal_library_book('Folio device journey by Folio test fixture.')
@@ -437,7 +437,7 @@ def check_reimport_removal():
     adb('shell','rm','-f',device_db+'-wal',device_db+'-shm')
     adb('push',str(dbfile),device_db);adb('shell','chown',owner,device_db);adb('shell','chmod','600',device_db)
     launch();find('Folio Library');show_library_shelf()
-    tap_scrolled('Remove re-import entry '+names[0]);tap('Remove '+names[0]+' from Library');tap('Open Library')
+    tap_scrolled('Remove re-import entry '+names[0]);tap('Remove '+names[0]+' from Library');find('Book removed.');find('Folio Library')
     # Confirm durable removal before selecting the second entry after restart.
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');library_record()
     db=sqlite3.connect(dbfile)
@@ -447,7 +447,7 @@ def check_reimport_removal():
     show_library_shelf()
     x,y=reveal_library_book('Re-import '+names[1]+' from a local EPUB')
     adb('shell','input','swipe',str(x),str(y),str(x),str(y),'650')
-    tap('Remove 1 selected book');tap('Remove '+names[1]+' from Library');tap('Open Library')
+    tap('Remove 1 selected book');tap('Remove '+names[1]+' from Library');find('Book removed.');find('Folio Library')
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');after=library_record()
     db=sqlite3.connect(dbfile)
     try:saved=json.loads(db.execute('select value from catalystLocalStorage where key=?',(key,)).fetchone()[0])
@@ -513,9 +513,14 @@ def run():
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
     tap('Resume Folio device journey by Folio test fixture');find('Scroll reading mode');screenshot('05-process-restart')
     restarted=pause_snapshot(before['id']);assert reopened['readingPosition']==restarted['readingPosition'], 'Restart changed the saved source position'
-    launch();tap('Back to Library');tap('Notebook');tap('New quote');tap('Quote text')
-    type_text('Quote text','A synthetic reflection');tap('Quote reflection');type_text('Quote reflection','Return to the source')
-    adb('shell','input','keyevent','KEYCODE_BACK');tap('Save new highlight')
+    launch();tap('Contents');tap('Trust the passage');find('Scroll reading mode')
+    short_passage=find('Yes.',contains=True)
+    x1,y1,x2,y2=map(int,re.findall(r'\d+',short_passage.get('bounds','')))
+    x,y=str((x1+x2)//2),str((y1+y2)//2)
+    adb('shell','input','swipe',x,y,x,y,'800')
+    tap('Select entire passage');tap('Note');tap('Reflection note');type_text('Reflection note','A synthetic reflection')
+    adb('shell','input','keyevent','KEYCODE_BACK');tap('Save reflection note')
+    tap('Back to Library');tap('Notebook')
     find('A synthetic reflection',contains=True);screenshot('06-saved-reflection')
     adb('shell','settings','put','system','font_scale','1.5');time.sleep(1)
     screenshot('07-large-text-notebook')

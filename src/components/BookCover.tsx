@@ -1,11 +1,12 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Image, Pressable, StyleProp, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { F, type } from '../theme';
 import { Book, CoverTint } from '../types';
 import { useAppTheme, type AppPalette } from '../AppTheme';
 import { normalizeCoverTint } from '../lib/bookCover';
 import { Icon } from './ui/Icon';
+import { ModalShell } from './ui/ModalShell';
 import { CoverIllustration } from './CoverIllustration';
 
 export type ClothTint = CoverTint;
@@ -44,7 +45,26 @@ export const SpineShadow: React.FC<{ width?: number }> = ({ width = 10 }) => (
 );
 
 /** Publisher artwork, a bundled illustration, or an explicitly selected cloth binding. */
-export const BookCover: React.FC<BookCoverProps> = ({
+export function ExpandableCover(props: BookCoverProps) {
+  const [open, setOpen] = useState(false);
+  const { width, height } = useWindowDimensions();
+  const palette = useAppTheme();
+  const previewWidth = Math.min(width - 48, height * 0.4, 440);
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Enlarge cover of ${props.book.title}`} onPress={() => setOpen(true)}>
+      <BookCover {...props} />
+    </Pressable>
+    {open && <ModalShell onClose={() => setOpen(false)} maxWidth={previewWidth + 18} cardStyle={{ padding: 8, alignItems: 'center' }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close enlarged cover" onPress={() => setOpen(false)}
+        style={{ alignSelf: 'flex-end', minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="close" size={22} color={palette.onSurface} />
+      </Pressable>
+      <BookCover {...props} enlarged inLibrary={false} containerStyle={{ width: previewWidth, aspectRatio: 2 / 3 }} />
+    </ModalShell>}
+  </>;
+}
+
+export const BookCover: React.FC<BookCoverProps & { enlarged?: boolean }> = ({
   book,
   style,
   fallback = 'illustration',
@@ -55,6 +75,7 @@ export const BookCover: React.FC<BookCoverProps> = ({
   badge,
   inLibrary = false,
   onEdit,
+  enlarged,
   containerStyle,
 }) => {
   const colors = useAppTheme();
@@ -112,10 +133,10 @@ export const BookCover: React.FC<BookCoverProps> = ({
             source={{ uri }}
             accessibilityLabel={book.coverAlt}
             style={styles.image}
-            resizeMode="cover"
+            resizeMode={enlarged ? 'contain' : 'cover'}
             onError={() => setFailedUri(uri)}
           />
-          {!library && <SpineShadow />}
+          {!library && !enlarged && <SpineShadow />}
         </View>
       )}
 

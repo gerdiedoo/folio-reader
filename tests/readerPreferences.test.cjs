@@ -52,7 +52,7 @@ test('canonical font names survive normalization; unknown values have an availab
 test('old settings keep other reading preferences while disabling unsupported publisher layout', () => {
   const old = { font: 'Inter', fontSizeStep: 7, lineSpacing: 'loose', theme: 'charcoal', margins: 'wide', usePublisherDefaults: true, displayReadingPace: false, readingFlowMode: 'paginated' };
   const next = normalizeReaderSettings(old);
-  assert.deepEqual(next, { ...old, font: 'Manrope', usePublisherDefaults: false, defaultCoverStyle: 'image', wpm: 240 });
+  assert.deepEqual(next, { ...old, showTodayReading: true, showContinueReading: true, font: 'Manrope', usePublisherDefaults: false, defaultCoverStyle: 'image', wpm: 240 });
   assert.equal(old.font, 'Inter');
   assert.equal(old.usePublisherDefaults, true);
   assert.deepEqual(normalizeReaderSettings(next), next);

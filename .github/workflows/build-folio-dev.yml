@@ -36,6 +36,8 @@ jobs:
     if: github.ref == 'refs/heads/development'
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    outputs:
+      apk-name: ${{ steps.version.outputs.apk_name }}
     env:
       EXPO_PUBLIC_APP_VARIANT: development
       EAS_BUILD_PROFILE: dev-preview
@@ -153,18 +155,39 @@ jobs:
             echo '::error::The local build completed without producing folio-dev.apk.'
             exit 1
           fi
+      - name: Read and verify Folio Dev APK version
+        id: version
+        run: |
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          apk="$RUNNER_TEMP/folio-dev.apk"
+          package=$("$analyzer" manifest application-id "$apk")
+          version=$("$analyzer" manifest version-name "$apk")
+          build=$("$analyzer" manifest version-code "$apk")
+          expected_version=$(node -p "require('./app.json').expo.version")
+          if [[ "$package" != com.folio.reader.dev || "$version" != "$expected_version" || ! "$build" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::The APK package or version does not match the Folio Dev build.'
+            exit 1
+          fi
+          apk_name="folio-dev-$version-build-$build"
+          mv "$apk" "$RUNNER_TEMP/$apk_name.apk"
+          echo "apk_name=$apk_name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
       - name: Upload Folio Dev APK
         id: apk
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: folio-dev-apk
-          path: ${{ runner.temp }}/folio-dev.apk
+          name: ${{ steps.version.outputs.apk_name }}
+          path: ${{ runner.temp }}/${{ steps.version.outputs.apk_name }}.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
       - name: Show APK download
         env:
           APK_ARTIFACT_URL: ${{ steps.apk.outputs.artifact-url }}
+          APK_NAME: ${{ steps.version.outputs.apk_name }}
+          APK_VERSION: ${{ steps.version.outputs.version }}
+          APK_BUILD: ${{ steps.version.outputs.build }}
           APK_REUSED: ${{ steps.reused-apk.outcome == 'success' }}
           APK_SOURCE_SHA: ${{ steps.reused-apk.outcome == 'success' && steps.matching-apk.outputs.source_sha || github.sha }}
         run: |
@@ -175,11 +198,11 @@ jobs:
             throw new Error('Expected a GitHub Actions artifact download.');
           }
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
-            '# Folio Dev is ready to install',
+            `# Folio Dev ${process.env.APK_VERSION} · Build ${process.env.APK_BUILD}`,
             '',
-            `[Download folio-dev-apk (ZIP)](${url.href})`,
+            `[Download ${process.env.APK_NAME} (ZIP)](${url.href})`,
             '',
-            'On your Android phone, download the ZIP and extract **folio-dev.apk** in Files.',
+            `On your Android phone, download the ZIP and extract **${process.env.APK_NAME}.apk** in Files.`,
             'Tap the APK and install it over your existing **Folio Dev** app.',
             'Keep the main Folio app installed; do not clear Folio Dev data.',
             '',
@@ -222,12 +245,14 @@ jobs:
       - name: Download the built APK
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7, Node 24
         with:
-          name: folio-dev-apk
+          name: ${{ needs.build.outputs.apk-name }}
           path: ${{ runner.temp }}
       - name: Check emulator reconnection handling
         run: python3 -m unittest discover -s scripts/device-checks -p 'test_*.py'
       - name: Start disposable Android emulator
         timeout-minutes: 15
+        env:
+          FOLIO_ANDROID_APK: ${{ runner.temp }}/${{ needs.build.outputs.apk-name }}.apk
         run: bash scripts/device-checks/start-emulator.sh
       - name: Exercise Android reading and recovery journey
         timeout-minutes: 18

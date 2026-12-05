@@ -1,11 +1,7 @@
 # Notebook browsing: step 23
 
-This change is saved locally on development and awaits a later APK request. No
-push, APK build, reinstall, new SQL or storage migration is part of this step.
-
-Notebook now has a compact heading, rectangular New Quote action, closer section
-spacing and a smaller book selector. Shared entry filters retain the compact
-style introduced in steps 21–22. Text sizes in saved quotes/cards are unchanged.
+Save a passage in the reader to add it to Notebook. In Notebook, you can add
+or edit the reflection on a saved passage.
 
 ## Search and results
 
@@ -20,7 +16,7 @@ The selected book, entry filter and search intersect. Notes requires a nonblank
 saved reflection. Clear search keeps the current book and entry type. The empty
 results action, Show all entries, clears all three browsing constraints. These
 choices are view state, not stored preferences; changing tabs/restarting can reset
-them. Browsing/reset actions leave quote and reflection drafts intact.
+them. Browsing/reset actions leave reflection drafts intact.
 
 Counts distinguish highlights from vocabulary cards. An All Entries view with
 vocabulary cards no longer presents a false empty-highlights message. Search
@@ -30,19 +26,15 @@ suppress empty claims and are included in the result summary. Existing archive
 retry controls and write guards remain. A failure in the hidden highlight archive
 does not prevent an otherwise ready vocabulary view from showing its own results.
 
-## Book selection and quote filing
+## Book selection and sharing
 
-The book selector exposes its expanded state; choices expose their full names and
-selected state. If the selected book disappears, the selector says it is unavailable
-rather than displaying All Books while silently filtering by another ID. New Quote
-is disabled for that missing selection until another book/all-books is chosen.
+The book selector identifies the active book. If that book disappears, choose
+another book or return to All Books.
 
-A new quote is pinned to the book selected when its dialog opens. Under All Books,
-the existing first-book default remains and the dialog names it for review. A list
-reorder while the dialog is open cannot redirect the quote to another book. If
-that book disappears, saving is disabled, the draft remains and an inline message
-explains how to choose another book. Closing and intentionally reopening the dialog
-under another book retains draft text and displays the newly chosen filing target.
+To share a Notebook entry, tap **Add to list**. Choose **Highlight** or **Note**,
+review the text, and choose a list. You can create a list in the same sheet.
+Other signed-in readers see the published copy. You can remove it from the list
+and keep the original in Notebook.
 
 ## Export and upload scope
 

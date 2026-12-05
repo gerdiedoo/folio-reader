@@ -50,6 +50,16 @@ test('legacy reading choices load without writes and remain intact after an arch
   assert.equal(f.data.get(f.storage.storageKey('settings')), original);
 });
 
+test('Library sections default on and independently persist across settings reloads', async () => {
+  const f = fixture(); f.legacy({ theme: 'sepia' });
+  assert.equal((await f.store.load()).settings.showTodayReading, true);
+  await f.store.patch({ showContinueReading: false });
+  const restored = (await createReaderSettingsStore(f.storage).load()).settings;
+  assert.equal(restored.showContinueReading, false);
+  assert.equal(restored.showTodayReading, true);
+  assert.equal(restored.theme, 'sepia');
+});
+
 test('malformed/null legacy settings, unreadable storage and unknown archives block writes and cloud seeding', async () => {
   for (const [key, raw] of [['settings', '{'], ['settings', 'null'], ['settings', '[]'],
     ['settingsArchive', 'null'], ['settingsArchive', '{"version":2,"settings":{}}'],

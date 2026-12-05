@@ -24,7 +24,7 @@ export function readerTextMetrics(settings: Pick<ReadingSettings, 'fontSizeStep'
 
 export const DEFAULT_READER_SETTINGS: Readonly<ReadingSettings> = {
   theme: 'parchment', font: 'Literata', fontSizeStep: 4, lineSpacing: 'standard', margins: 'regular',
-  usePublisherDefaults: false, displayReadingPace: true, defaultCoverStyle: 'image',
+  usePublisherDefaults: false, displayReadingPace: true, showTodayReading: true, showContinueReading: true, defaultCoverStyle: 'image',
   readingFlowMode: 'continuous', wpm: 240,
 };
 
@@ -48,6 +48,8 @@ export function normalizeReaderSettings(value: unknown): ReadingSettings {
     margins: choice('margins', ['narrow', 'regular', 'wide'], 'regular'),
     usePublisherDefaults: false,
     displayReadingPace: typeof own('displayReadingPace') === 'boolean' ? own('displayReadingPace') as boolean : true,
+    showTodayReading: own('showTodayReading') !== false,
+    showContinueReading: own('showContinueReading') !== false,
     defaultCoverStyle: choice('defaultCoverStyle', ['image', 'typographic'], 'image'),
     readingFlowMode: choice('readingFlowMode', ['continuous', 'paginated', 'single-line'], 'continuous'),
     wpm: number('wpm', 60, 600, 240),

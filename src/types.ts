@@ -1,4 +1,4 @@
-export type TabType = 'library' | 'reading' | 'notebook' | 'settings';
+export type TabType = 'library' | 'reading' | 'notebook' | 'profile' | 'settings';
 
 export type PaperTheme = 'parchment' | 'white' | 'sepia' | 'charcoal';
 export type Typeface = 'Literata' | 'EB Garamond' | 'Manrope' | 'System Serif' | 'System Sans';
@@ -23,6 +23,8 @@ export interface ReadingSettings {
   /** Legacy storage field; publisher layout is not implemented and this stays false. */
   usePublisherDefaults: boolean;
   displayReadingPace: boolean;
+  showTodayReading?: boolean;
+  showContinueReading?: boolean;
   defaultCoverStyle?: 'image' | 'typographic';
   readingFlowMode?: ReadingFlowMode;
   wpm?: number;
@@ -74,6 +76,7 @@ export interface Book {
   documentLanguage?: string;
   documentIdentifier?: string;
   documentFingerprint?: string;
+  communityKey?: string;
   fileFormat?: string;
   fileSizeBytes?: number;
   fileLocation?: string;

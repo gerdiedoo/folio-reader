@@ -22,7 +22,7 @@ export function syncPayload(kind: SyncKind, value: unknown): Payload {
   if (kind === 'book') {
     if (!validLibraryBook(value)) throw Error('An account book could not be read.');
     const result: Payload = {};
-    for (const key of ['id','title','author','coverStyle','coverTint','progressPercent','currentPage','readingPosition','totalPages','minutesLeft','currentChapter','lastOpened','isFinished','contentVersion','readingCopyOf','addedAt','completedAt','isWantToRead','totalLoc','currentLoc','coverAlt','genres','annotation','documentLanguage','documentIdentifier','documentFingerprint','fileFormat','fileSizeBytes'] as const) {
+    for (const key of ['id','title','author','coverStyle','coverTint','progressPercent','currentPage','readingPosition','totalPages','minutesLeft','currentChapter','lastOpened','isFinished','contentVersion','readingCopyOf','addedAt','completedAt','isWantToRead','totalLoc','currentLoc','coverAlt','genres','annotation','documentLanguage','documentIdentifier', 'communityKey', 'documentFingerprint','fileFormat','fileSizeBytes'] as const) {
       if (value[key] !== undefined) result[key] = value[key];
     }
     result.coverUrl = typeof value.coverUrl === 'string' && /^https?:\/\//i.test(value.coverUrl) ? value.coverUrl : '';

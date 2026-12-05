@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
 import appConfig from '../../app.json';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { READER_FONTS, normalizeReaderSettings, readerTextMetrics } from '../lib/readerPreferences';
@@ -28,7 +29,7 @@ interface SettingsSheetProps {
   bottomSpace?: number;
 }
 
-type SheetTab = 'font' | 'themes' | 'info' | 'sources';
+type SheetTab = 'font' | 'themes' | 'info' | 'sources' | 'library';
 
 const TOTAL_STEPS = 8;
 
@@ -110,12 +111,18 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     finally { pending.current = false; if (mounted.current) setSaving(false); }
   };
 
-  const reset = () => update({ ...INITIAL_SETTINGS });
+  const reset = () => {
+    const { showTodayReading, showContinueReading, ...readingDefaults } = INITIAL_SETTINGS;
+    if (activeTab === 'library') update({ showTodayReading, showContinueReading });
+    else if (isSheetOnly) update(readingDefaults);
+    else update(INITIAL_SETTINGS);
+  };
 
   const tabs: { id: SheetTab; label: string; icon: IconName }[] = [
     { id: 'font', label: 'Font & Layout', icon: 'menu_book' },
     { id: 'themes', label: 'Themes', icon: 'palette' },
     { id: 'info', label: 'Reading Info', icon: 'speed' },
+    ...(!isSheetOnly ? [{ id: 'library' as const, label: 'Library', icon: 'local_library' as const }] : []),
     ...(!isSheetOnly && sourceSettings ? [{ id: 'sources' as const, label: 'Book sources', icon: 'hub' }] : []),
   ];
 
@@ -164,27 +171,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             );
           })}
         </ScrollView>
-
-        {/* Preview is useful for font and theme choices; Reading Info stays compact. */}
-        {(activeTab === 'font' || activeTab === 'themes') && <View style={[styles.preview, { backgroundColor: paper.bg }]}>
-          <View style={styles.previewHead}>
-            <Text style={[styles.previewLabel, { color: paper.fg }]}>LIVE TYPOGRAPHY PREVIEW</Text>
-            <Text style={[styles.previewFont, { color: paper.fg }]}>
-              {local.font} · Size {metrics.fontSize}
-            </Text>
-          </View>
-          <Text
-            style={{
-              color: paper.fg,
-              fontFamily: readerFontFamily(local.font),
-              fontSize: metrics.fontSize,
-              lineHeight: metrics.lineHeight,
-            }}
-          >
-            “There is no frigate like a book to take us lands away, nor any coursers like a page of prancing poetry.”
-          </Text>
-          <Text style={[styles.previewAuthor, { color: paper.fg }]}>— Emily Dickinson</Text>
-        </View>}
 
         {activeTab === 'font' && (
           <>
@@ -379,6 +365,26 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </View>
         )}
 
+        {(activeTab === 'font' || activeTab === 'themes') && <View style={[styles.preview, { backgroundColor: paper.bg }]}>
+          <View style={styles.previewHead}>
+            <Text style={[styles.previewLabel, { color: paper.fg }]}>LIVE TYPOGRAPHY PREVIEW</Text>
+            <Text style={[styles.previewFont, { color: paper.fg }]}>
+              {local.font} · Size {metrics.fontSize}
+            </Text>
+          </View>
+          <Text
+            style={{
+              color: paper.fg,
+              fontFamily: readerFontFamily(local.font),
+              fontSize: metrics.fontSize,
+              lineHeight: metrics.lineHeight,
+            }}
+          >
+            “There is no frigate like a book to take us lands away, nor any coursers like a page of prancing poetry.”
+          </Text>
+          <Text style={[styles.previewAuthor, { color: paper.fg }]}>— Emily Dickinson</Text>
+        </View>}
+
         {activeTab === 'info' && (
           <View style={styles.card}>
             <View style={styles.switchRow}>
@@ -469,6 +475,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </View>
         )}
 
+        {activeTab === 'library' && <View style={styles.card}>
+          <Text style={styles.fieldLabel}>LIBRARY SECTIONS</Text>
+          {([['showTodayReading', 'Today’s reading'], ['showContinueReading', 'Continue reading']] as const).map(([key, label]) =>
+            <View key={key} style={styles.rowBetween}>
+              <Text style={[type.bodyMd, { color: colors.onSurface, flexShrink: 1 }]}>{label}</Text>
+              <Switch accessibilityLabel={label} disabled={locked} value={local[key] !== false}
+                trackColor={{ false: colors.secondaryFixedDim, true: colors.primary }} thumbColor={colors.onPrimaryContainer} onValueChange={value => update({ [key]: value })} />
+            </View>)}
+        </View>}
+
         {activeTab === 'sources' && sourceSettings && <EpubSourceSettings sources={sourceSettings} />}
 
         {activeTab !== 'sources' && (saveStatus === 'loading' || saveNotice || error) && (
@@ -493,7 +509,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </Pressable>
         </View>}
         {!isSheetOnly && <Text style={{ ...type.bodySm, color: colors.muted, textAlign: 'center', paddingTop: 8 }}>
-          {process.env.EXPO_PUBLIC_APP_VARIANT === 'development' ? 'Folio Dev' : 'Folio'} {appConfig.expo.version}
+          {process.env.EXPO_PUBLIC_APP_VARIANT === 'development'
+            ? `Folio Dev ${nativeApplicationVersion ?? appConfig.expo.version}${nativeBuildVersion ? ` · Build ${nativeBuildVersion}` : ''}`
+            : `Folio ${appConfig.expo.version}`}
         </Text>}
       </ScrollView>
     </>

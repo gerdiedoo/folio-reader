@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, type } from '../theme';
@@ -11,13 +11,14 @@ import { Icon } from './ui/Icon';
 export const HEADER_HEIGHT = 64;
 
 interface HeaderProps {
+  onOpenCommunity: () => void;
   activeTab: TabType;
   onTabChange: (tab: TabType) => void;
   onOpenSearch: () => void;
-  onOpenProfile: () => void;
   visible?: boolean;
-  userAvatar?: string;
-  detailsTitle?: string;
+  showBookDetails?: boolean;
+  bookActionsOpen?: boolean;
+  onToggleBookActions?: () => void;
   onBackFromDetails?: () => void;
 }
 
@@ -26,16 +27,15 @@ const TITLES: Record<TabType, string> = {
   reading: 'Reader View',
   notebook: 'Notebook',
   settings: 'Settings',
+  profile: 'Profile',
 };
 
 export const Header: React.FC<HeaderProps> = ({
-  activeTab,
+  activeTab, onOpenCommunity,
   onTabChange,
   onOpenSearch,
-  onOpenProfile,
   visible = true,
-  userAvatar,
-  detailsTitle,
+  showBookDetails, bookActionsOpen, onToggleBookActions,
   onBackFromDetails,
 }) => {
   const insets = useSafeAreaInsets();
@@ -63,7 +63,8 @@ export const Header: React.FC<HeaderProps> = ({
       style={[
         styles.header,
         {
-          backgroundColor: palette.surface,
+          backgroundColor: activeTab === 'profile' ? palette.background : palette.surface,
+          borderBottomWidth: activeTab === 'profile' ? 0 : StyleSheet.hairlineWidth,
           borderBottomColor: palette.borderSoft,
           paddingTop: insets.top,
           height: total,
@@ -74,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({
     >
       <View style={styles.row}>
         <View style={styles.left}>
-          {detailsTitle ? (
+          {showBookDetails ? (
             <>
               <Pressable
                 onPress={onBackFromDetails}
@@ -84,17 +85,11 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Icon name="arrow_back" size={24} color={palette.onSurface} />
               </Pressable>
-              <View style={{ flexShrink: 1 }}>
-                <Text style={[styles.brandLabel, { color: palette.muted }]}>BOOK DETAILS</Text>
-                <Text style={[styles.title, { color: palette.onSurface }]} numberOfLines={1}>
-                  {detailsTitle}
-                </Text>
-              </View>
             </>
-          ) : activeTab === 'reading' ? (
+          ) : activeTab === 'reading' || activeTab === 'settings' ? (
             <Pressable
-              onPress={() => onTabChange('library')}
-              accessibilityLabel="Back to Library"
+              onPress={() => onTabChange(activeTab === 'settings' ? 'profile' : 'library')}
+              accessibilityLabel={activeTab === 'settings' ? 'Back to Profile' : 'Back to Library'}
               accessibilityRole="button"
               style={styles.backBtn}
             >
@@ -102,7 +97,7 @@ export const Header: React.FC<HeaderProps> = ({
             </Pressable>
           ) : null}
 
-          {!detailsTitle ? (
+          {activeTab === 'profile' ? <Text accessibilityRole="header" style={[type.headlineLg, { color: palette.onSurface }]}>Profile</Text> : !showBookDetails ? (
             <Pressable onPress={() => onTabChange('library')} accessibilityRole="button" accessibilityLabel="Folio Library" style={styles.brand}>
               {/* Original bundled SVG paths, cropped to the mark without its old tile.
                   Color the pages separately so theme changes preserve the bookmark. */}
@@ -122,21 +117,20 @@ export const Header: React.FC<HeaderProps> = ({
         </View>
 
         <View style={styles.right}>
-          {!detailsTitle && activeTab !== 'reading' && (
+          {showBookDetails && <Pressable accessibilityRole="button" accessibilityLabel="Book actions" accessibilityState={{ expanded: bookActionsOpen }}
+            onPress={onToggleBookActions} style={styles.iconBtn}><Icon name="more_horiz" size={24} color={palette.onSurface} /></Pressable>}
+          {!showBookDetails && activeTab === 'profile' && <Pressable onPress={() => onTabChange('settings')} accessibilityRole="button" accessibilityLabel="Settings" style={styles.iconBtn}><Icon name="tune" size={22} color={palette.onSurface} /></Pressable>}
+          {!showBookDetails && (activeTab === 'library' || activeTab === 'notebook') && (
             <Pressable onPress={onOpenSearch} accessibilityRole="button" accessibilityLabel={activeTab === 'library' ? 'Search Library' : 'Search Archive'} style={styles.iconBtn}>
               <Icon name="search" size={22} color={palette.muted} />
             </Pressable>
           )}
 
-          {!detailsTitle ? (
-            <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel="Reader Profile" style={styles.iconBtn}>
-              {userAvatar ? (
-                <Image source={{ uri: userAvatar }} style={[styles.avatar, { borderColor: palette.border }]} />
-              ) : (
-                <Icon name="account_circle" size={32} color={palette.muted} />
-              )}
+          {!showBookDetails && activeTab !== 'profile' && (
+            <Pressable onPress={onOpenCommunity} accessibilityRole="button" accessibilityLabel="Community" style={styles.iconBtn}>
+              <Icon name="people" size={24} color={palette.muted} />
             </Pressable>
-          ) : null}
+          )}
         </View>
       </View>
     </Animated.View>
@@ -184,12 +178,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 8,
-  },
-  avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(137,52,20,0.2)',
   },
 });

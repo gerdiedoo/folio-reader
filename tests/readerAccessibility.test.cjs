@@ -8,7 +8,7 @@ const ts = require('typescript');
 
 // Exercise the actual components' native event handlers and exposed properties.
 // This lightweight hook harness does not simulate native focus or TalkBack speech.
-function harness({ runEffects = false, reducedMotion: initialReducedMotion = true, moduleMocks = {} } = {}) {
+function harness({ runEffects = false, reducedMotion: initialReducedMotion = true, readContext, moduleMocks = {} } = {}) {
   const slots = [];
   const effects = new Map();
   const timers = new Map();
@@ -29,6 +29,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
   };
   const react = {
     ...React,
+    ...(readContext ? { useContext: readContext } : {}),
     useMemo: memo,
     useCallback: (fn, deps) => memo(() => fn, deps),
     useEffect(fn, deps) {
@@ -100,6 +101,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
   const dependencies = {
     react,
     'react-native': native,
+    'expo-application': { nativeApplicationVersion: null, nativeBuildVersion: null },
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' }, performAndroidHapticsAsync: async () => {}, impactAsync: async () => {} },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '../lib/useBookDownloads': { useBookDownloads: () => undefined },
@@ -168,6 +170,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     unmount() {
       for (const effect of effects.values()) effect.cleanup?.();
       effects.clear();
+      slots.length = 0;
     },
   };
 }
@@ -300,6 +303,10 @@ test('hidden bottom navigation cannot receive accessibility focus; visible tabs 
   const shown = h.render(BottomNav, { ...props, visible: true });
   assert.equal(shown.props.accessibilityElementsHidden, false);
   assert.equal(shown.props.importantForAccessibility, 'auto');
+  assert.equal(labelled(shown, 'Profile').accessibilityRole, 'tab');
+  assert.equal(elements(shown).some(node => node.props?.accessibilityLabel === 'Settings'), false);
+  const settings = h.render(BottomNav, { ...props, activeTab: 'settings' });
+  assert.equal(labelled(settings, 'Profile').accessibilityState.selected, true);
   assert.equal(labelled(shown, 'Reading').accessibilityRole, 'tab');
   assert.deepEqual(labelled(shown, 'Reading').accessibilityState, { selected: true });
   assert.deepEqual(labelled(shown, 'Library').accessibilityState, { selected: false });
@@ -1035,34 +1042,21 @@ function notebookHarness(overrides = {}) {
   return { h, NotebookView, props, messages };
 }
 
-test('Notebook retains a new quote draft on failed save, blocks duplicates, and closes only after confirmed save', async () => {
-  let resolve, calls = 0;
-  const f = notebookHarness({ onAddHighlight: () => { calls++; return new Promise(ok => { resolve = ok; }); } });
-  let root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'Quote text').onChangeText('My exact draft'); root = f.h.render(f.NotebookView, f.props);
-  const saving = labelled(root, 'Save new highlight').onPress();
-  labelled(root, 'Save new highlight').onPress();
-  root = f.h.render(f.NotebookView, f.props);
-  assert.equal(calls, 1);
-  assert.equal(labelled(root, 'Save new highlight').disabled, true);
-  assert.equal(labelled(root, 'Quote text').value, 'My exact draft');
-  assert.equal(f.messages.length, 0);
-  resolve(false); await saving; root = f.h.render(f.NotebookView, f.props);
-  assert.equal(labelled(root, 'Quote text').value, 'My exact draft');
-  assert.equal(f.messages.length, 0);
-  const retry = labelled(root, 'Save new highlight').onPress(); resolve(true); await retry;
-  root = f.h.render(f.NotebookView, f.props);
-  assert.ok(!elements(root).some(node => node.props?.accessibilityLabel === 'Quote text'));
-  assert.deepEqual(f.messages, ['Highlight saved on this device']);
+test('Notebook offers saved entries for list sharing and omits manual quote creation', () => {
+  const entry = savedHighlight('one', { note: 'My reflection' });
+  const rendered = [];
+  const f = notebookHarness({ highlights: [entry], renderListAction: item => { rendered.push(item); return null; } });
+  const root = f.h.render(f.NotebookView, f.props);
+  assert.deepEqual(rendered, [entry]);
+  assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'New quote'), false);
   f.h.unmount();
 });
 
-test('Notebook read failures offer Retry and disable new quotes/export/upload without claiming an empty archive', () => {
+test('Notebook read failures offer Retry and disable export/upload without claiming an empty archive', () => {
   let retried = false;
   const f = notebookHarness({ highlightStatus: 'error', highlightNotice: 'Saved highlights could not be loaded.', onRetryHighlights: () => { retried = true; } });
   const root = f.h.render(f.NotebookView, f.props);
-  for (const label of ['New quote', 'Export notes', 'Upload current records']) assert.equal(labelled(root, label).disabled, true);
+  for (const label of ['Export notes', 'Upload current records']) assert.equal(labelled(root, label).disabled, true);
   assert.ok(!elements(root).some(node => node.props?.children === 'No highlights recorded yet.'));
   labelled(root, 'Retry loading saved highlights').onPress();
   assert.equal(retried, true);
@@ -1285,11 +1279,10 @@ test('mastery ratings stay pending until confirmed and a failed save keeps the r
   h.unmount();
 });
 
-test('unreadable vocabulary disables export/upload and offers Retry without blocking note creation', () => {
+test('unreadable vocabulary disables export/upload and offers Retry', () => {
   let retried = false;
   const f = notebookHarness({ vocabularyStatus: 'error', vocabularyNotice: 'Saved vocabulary could not be loaded.', onRetryVocabulary: () => { retried = true; } });
   const root = f.h.render(f.NotebookView, f.props);
-  assert.equal(labelled(root, 'New quote').disabled, false);
   for (const label of ['Export notes', 'Upload current records']) assert.equal(labelled(root, label).disabled, true);
   labelled(root, 'Retry loading saved vocabulary').onPress(); assert.equal(retried, true);
   f.h.unmount();
@@ -1908,7 +1901,7 @@ function libraryHarness(overrides = {}, { picker, parse } = {}) {
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' },
       performAndroidHapticsAsync: async value => { hapticCalls.push(value); if (failFeedback) throw Error('Haptics unavailable'); }, impactAsync: async value => { hapticCalls.push(value); } },
     './BrowseBooksScreen': { BrowseBooksScreen: 'BrowseBooksScreen' },
-    './BookCover': { BookCover: 'BookCover', CLOTH: {} },
+    './BookCover': { BookCover: 'BookCover', ExpandableCover: 'ExpandableCover', CLOTH: {} },
     './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
   const { LibraryView, CoverEditor } = h.load('../src/components/LibraryView.tsx');
@@ -2018,13 +2011,15 @@ test('unavailable haptics do not prevent selection, and accessibility actions ca
   }
 });
 
-test('bulk confirmation blocks duplicate deletion and dismissal until acknowledged, and displays all selected titles', async () => {
+test('bulk confirmation blocks duplicate deletion and dismissal until acknowledged, and lets readers expand the selected titles', async () => {
   let complete, calls = 0, closed = 0;
   const h = harness({ runEffects: true }), { BookRemovalDialog } = h.load('../src/components/BookRemovalDialog.tsx');
   const props = { titles: ['Amber', 'Brook'], onClose: () => { closed++; }, onRemove: () => { calls++; return new Promise(resolve => { complete = resolve; }); } };
   let root = h.render(BookRemovalDialog, props);
-  const content = elements(root).flatMap(node => node.props?.children).filter(value => typeof value === 'string').join(' ');
-  assert.match(content, /Remove 2 books/); assert.match(content, /Amber/); assert.match(content, /Brook/);
+  assert.doesNotMatch(renderedText(root), /Amber|Brook/);
+  const disclosure = elements(root).find(node => node.props?.accessibilityState?.expanded === false);
+  disclosure.props.onPress(); root = h.render(BookRemovalDialog, props);
+  assert.match(renderedText(root), /Amber/); assert.match(renderedText(root), /Brook/);
   const pending = labelled(root, 'Remove 2 books from Library').onPress(); labelled(root, 'Remove 2 books from Library').onPress(); root = h.render(BookRemovalDialog, props);
   labelled(root, 'Keep these books').onPress(); root.props.onClose(); assert.equal(closed, 0); assert.equal(calls, 1);
   assert.equal(labelled(root, 'Remove 2 books from Library').disabled, true);
@@ -2059,6 +2054,14 @@ test('Library Recent and Continue Reading use reading date and device text; Down
   labelled(root, 'Resume Brook by An Author').onPress(); assert.deepEqual(f.opened, ['Brook']);
   pressLibraryFilter(root, 'Downloaded'); root = f.render();
   assert.deepEqual(libraryRows(root).map(node => node.props.accessibilityLabel.split(' by ')[0]), ['Brook', 'Amber', 'Unread']);
+  assert.ok(labelled(root, 'Resume Brook by An Author'));
+  pressLibraryFilter(root, 'Want to Read'); root = f.render();
+  assert.ok(labelled(root, 'Resume Brook by An Author'));
+  f.props.showTodayReading = false; root = f.render();
+  assert.equal(elements(root).some(node => node.props?.testID === 'library-reading-summary'), false);
+  assert.ok(labelled(root, 'Resume Brook by An Author'));
+  f.props.showContinueReading = false; f.props.showTodayReading = true; root = f.render();
+  assert.ok(elements(root).some(node => node.props?.testID === 'library-reading-summary'));
   assert.equal(elements(root).some(node => node.props?.accessibilityLabel?.startsWith('Resume ')), false);
   labelled(root, 'List view').onPress(); root = f.render();
   assert.deepEqual(labelled(root, 'List view').accessibilityState, { selected: true });
@@ -2105,7 +2108,8 @@ test('Library grid shows truthful percentage badges for unread and finished book
   assert.deepEqual(cover(root, 'Brook').badge, { kind: 'percent', value: 40 });
   labelled(root, 'List view').onPress(); root = f.render();
   assert.equal(cover(root, 'Unread').badge, undefined);
-  assert.deepEqual(cover(root, 'Amber').badge, { kind: 'read' });
+  assert.equal(cover(root, 'Amber').badge, undefined);
+  assert.equal(cover(root, 'Brook').badge, undefined);
   f.h.unmount();
 });
 
@@ -2117,6 +2121,7 @@ test('book details and Android back retain Library search; cover edit is a separ
   assert.equal(elements(row).some(node => node.type === 'BookCover' && node.props.onEdit), false);
   row.props.onPress(); assert.deepEqual(f.selected, ['Amber']);
   f.props.selectedBookId = 'Amber'; root = f.render();
+  assert.equal(elements(root).find(node => node.type === 'ExpandableCover').props.badge, undefined);
   assert.ok(labelled(root, 'Read Amber')); assert.equal(f.h.hardwareBack(), true); assert.deepEqual(f.selected, ['Amber', null]);
   f.props.selectedBookId = null; root = f.render();
   assert.equal(labelled(root, 'Search Library by title or author').value, 'amber');
@@ -2170,7 +2175,7 @@ function catalogHarness({ search, download, parse, save, remember, details, adde
       rememberAdded: remember ?? (async current => current),
     },
     '../lib/epubParser': { parseEpubFile: parse ?? (async () => ({ book: { id: 'epub-new', title: 'A Book', coverUrl: 'file:///embedded/cover.jpg' }, pages: [{ pageNumber: 1 }] })) },
-    './BookCover': { BookCover: 'BookCover' }, './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
+    './BookCover': { BookCover: 'BookCover', ExpandableCover: 'ExpandableCover' }, './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
   const item = { id: 'gutenberg-1', title: 'A Book', author: 'An Author', source: 'gutenberg', coverUrl: 'https://www.gutenberg.org/cover.jpg', downloads: 10, subjects: [], ...itemPatch };
   const { BrowseBooksScreen, BookRow } = h.load('../src/components/BrowseBooksScreen.tsx');
@@ -2417,7 +2422,6 @@ test('Notebook does not silently create a quote under another book when the sele
   labelled(root, 'Show Notebook entries for A book').onPress(); root = f.h.render(f.NotebookView, f.props);
   f.props.books = [{ id: 'other', title: 'Another book' }]; root = f.h.render(f.NotebookView, f.props);
   assert.ok(labelled(root, 'Filter Notebook by book: Selected book unavailable')); assert.match(renderedText(root), /Selected book unavailable/);
-  assert.equal(labelled(root, 'New quote').disabled, true); labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
   assert.equal(elements(root).some(node => node.props?.accessibilityLabel === 'Quote text'), false); f.h.unmount();
 });
 
@@ -2429,19 +2433,6 @@ test('Notebook filtering preserves a reflection draft and export counts include 
   assert.match(renderedText(root), /Export \( 2 \)/); assert.match(renderedText(root), /Search and entry filters do not limit the export/);
   labelled(root, 'Show all Notebook entries').onPress(); root = f.h.render(f.NotebookView, f.props);
   assert.equal(labelled(root, 'Reflection note').value, 'Unsaved reflection'); f.h.unmount();
-});
-
-test('manual quote keeps its chosen book through list reordering and retains a draft if that book disappears', async () => {
-  const calls = [];
-  const f = notebookHarness({ books: [{ id: 'book', title: 'A book', currentPage: 1 }, { id: 'other', title: 'Another book', currentPage: 2 }], onAddHighlight: async entry => { calls.push(entry); return true; } });
-  let root = f.h.render(f.NotebookView, f.props); labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'Quote text').onChangeText('Keep this quote');
-  f.props.books = [...f.props.books].reverse(); root = f.h.render(f.NotebookView, f.props);
-  await labelled(root, 'Save new highlight').onPress(); assert.equal(calls[0].bookId, 'book');
-  root = f.h.render(f.NotebookView, f.props); labelled(root, 'New quote').onPress(); root = f.h.render(f.NotebookView, f.props);
-  labelled(root, 'Quote text').onChangeText('A pending quote'); f.props.books = f.props.books.filter(book => book.id !== 'other'); root = f.h.render(f.NotebookView, f.props);
-  assert.equal(labelled(root, 'Save new highlight').disabled, true); await labelled(root, 'Save new highlight').onPress();
-  assert.equal(calls.length, 1); assert.equal(labelled(root, 'Quote text').value, 'A pending quote'); assert.match(renderedText(root), /This book is unavailable. Your draft is kept/); f.h.unmount();
 });
 
 function settingsChoices(root, label) {
@@ -2646,14 +2637,14 @@ function accountHarness(overrides = {}) {
     '../lib/supabase': { SUPABASE_URL: 'https://test.supabase.co', getAuthRedirectUrl: () => 'folio-dev://auth/callback' },
     './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
-  const { ProfileModal } = h.load('../src/components/ProfileModal.tsx');
+  const { AccountScreen } = h.load('../src/components/AccountScreen.tsx');
   const events = [], messages = [];
   const props = { goal: { streakDays: 0, booksFinishedYear: 0, yearTargetBooks: 12 }, libraryStatus: 'ready', bookCount: 2, user: { id: 'user', fullName: 'Test Reader', email: 'reader@example.test' },
     onClose: () => events.push('close'), onGoogleSignIn: async () => events.push('signin'), onSignOut: async () => events.push('signout'),
     onBackupLibrary: async () => { events.push('backup'); return 2; },
     onRestoreLibrary: async () => ({ restored: 0, alreadyInLibrary: 0, skipped: 0, lookupFailed: 0, failures: [] }),
     showToast: value => messages.push(value), ...overrides };
-  return { h, props, events, messages, render: () => h.render(ProfileModal, props) };
+  return { h, props, events, messages, render: () => h.render(AccountScreen, props) };
 }
 
 test('account backup blocks duplicate/overlapping actions and dismissal until acknowledgement', async () => {
@@ -2661,7 +2652,7 @@ test('account backup blocks duplicate/overlapping actions and dismissal until ac
   const f = accountHarness({ onBackupLibrary: () => { calls++; return new Promise(done => { resolve = done; }); } });
   let root = f.render(); const backup = labelled(root, 'Back up library');
   const pending = backup.onPress(); backup.onPress(); root = f.render();
-  labelled(root, 'Restore library').onPress(); labelled(root, 'Sign out of Folio').onPress(); labelled(root, 'Close account').onPress(); labelled(root, 'Done with account').onPress(); root.props.onClose();
+  labelled(root, 'Restore library').onPress(); labelled(root, 'Sign out of Folio').onPress(); labelled(root, 'Back to Profile').onPress(); labelled(root, 'Done with account').onPress(); assert.equal(f.h.hardwareBack(), true);
   assert.equal(calls, 1); assert.deepEqual(f.events, []); assert.equal(labelled(root, 'Back up library').accessibilityState.busy, true);
   resolve(2); await pending; root = f.render(); assert.equal(labelled(root, 'Back up library').disabled, false); assert.match(renderedText(root), /Backed up 2 books/); f.h.unmount();
 });
@@ -2670,7 +2661,7 @@ test('account library actions cannot overwrite/restore an unchecked local librar
   for (const libraryStatus of ['loading', 'error']) {
     const f = accountHarness({ libraryStatus }); const root = f.render();
     for (const label of ['Back up library', 'Restore library']) { const button = labelled(root, label); assert.equal(button.disabled, true); await button.onPress(); }
-    assert.deepEqual(f.events, []); assert.equal(labelled(root, 'Close account').disabled, false); f.h.unmount();
+    assert.deepEqual(f.events, []); assert.equal(labelled(root, 'Back to Profile').disabled, false); f.h.unmount();
   }
 });
 
@@ -2729,6 +2720,7 @@ test('book details collapse diagnostic identifiers and expose removal independen
   const f = libraryHarness({ selectedBookId: 'Amber' }); f.props.books[0] = { ...f.props.books[0], fileLocation: 'file:///private/book.epub', documentIdentifier: 'private-isbn' };
   let root = f.render(); assert.doesNotMatch(renderedText(root), /private-isbn|file:\/\/\/private/);
   labelled(root, 'Technical book details').onPress(); root = f.render(); assert.match(renderedText(root), /private-isbn/);
+  f.props.showBookActions = true; root = f.render();
   labelled(root, 'Manage removal of Amber').onPress(); root = f.render();
   const dialog = elements(root).find(node => typeof node.type === 'function' && node.props?.title === 'Amber'); assert.ok(dialog);
   assert.equal(elements(root).some(node => node.type === f.CoverEditor), false);
@@ -2740,7 +2732,7 @@ test('safety-copy selection is guarded while checking; restore needs a reviewed 
   const copy = { summary: { books: 2, originals: 1, readable: 2, highlights: 4, vocabulary: 3, bookmarks: 2 } };
   const f = accountHarness({ onChooseSafetyCopy: () => new Promise(done => { choose = done; }), onExportSafetyCopy: originals => exported.push(originals), onRestoreSafetyCopy: (value, preferences, matching) => copies.push([value, preferences, matching]) });
   let root = f.render(); const pending = labelled(root, 'Choose safety copy').onPress(); root = f.render();
-  assert.equal(labelled(root, 'Close account').disabled, true); labelled(root, 'Export safety copy').onPress(); assert.deepEqual(exported, []);
+  assert.equal(labelled(root, 'Back to Profile').disabled, true); labelled(root, 'Export safety copy').onPress(); assert.deepEqual(exported, []);
   choose(copy); await pending; root = f.render();
   assert.match(renderedText(root), /Review this safety copy/); assert.match(renderedText(root), /Matching identifiers and editions recover missing files/); assert.deepEqual(copies, []);
   labelled(root, 'Recover books from safety copy').onPress(); assert.deepEqual(copies, [[copy, false, true]]);
@@ -3033,7 +3025,7 @@ test('general book details expose source choices without offering a metadata rec
  f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.source,'all');assert.equal(labelled(root,'All books').accessibilityState.selected,true);
  freeBookRow(f,root).onDetails(f.item);f.render();await flushNative();root=f.render();
  assert.equal(f.calls.downloads.length,0);assert.equal(elements(root).some(n=>n.props?.accessibilityLabel==='Add A Book to library'),false);
- assert.ok(elements(root).find(n=>n.type?.name==='EpubSources'));assert.equal(elements(root).find(n=>n.type==='BookCover').props.fallback,'typographic');
+ assert.ok(elements(root).find(n=>n.type?.name==='EpubSources'));assert.equal(elements(root).find(n=>n.type==='ExpandableCover').props.fallback,'typographic');
  labelled(root,'Back to books').onPress();root=f.render();assert.ok(labelled(root,'All books'));f.h.unmount();
 });
 test('downloading a chosen source links both the work and edition and applies Open Library artwork before embedded art',async()=>{
@@ -3464,9 +3456,9 @@ test('disabling a provider aborts its active request and ignores its late result
 test('disabled Browse filters cannot launch provider searches and all books remain available',async()=>{
  const f=catalogHarness();f.props.sourceSettings={status:'ready',enabled:['standard'],saving:false,error:null,toggle:async()=>true,retry(){}};
  f.render();await flushNative();let root=f.render();assert.equal(f.calls.searches[0].opts.source,'all');
- const off=labelled(root,'Project Gutenberg');assert.equal(off.disabled,true);assert.equal(off.accessibilityState.disabled,true);off.onPress();f.render();await flushNative();assert.equal(f.calls.searches.length,1);
+ assert.equal(elements(root).some(n => n.props?.accessibilityLabel === 'Project Gutenberg'), false);
  labelled(root,'Standard Ebooks').onPress();f.render();await flushNative();assert.equal(f.calls.searches.at(-1).opts.source,'standard');
- const last=f.calls.searches.at(-1);f.props.sourceSettings={...f.props.sourceSettings,enabled:[]};root=f.render();await flushNative();root=f.render();assert.equal(last.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.source,'all');assert.equal(labelled(root,'Checked EPUBs').disabled,true);assert.equal(labelled(root,'All books').disabled,false);f.h.unmount();
+ const last=f.calls.searches.at(-1);f.props.sourceSettings={...f.props.sourceSettings,enabled:[]};root=f.render();await flushNative();root=f.render();assert.equal(last.signal.aborted,true);assert.equal(f.calls.searches.at(-1).opts.source,'all');assert.equal(elements(root).some(n => n.props?.accessibilityLabel === 'Checked EPUBs'), false);assert.equal(labelled(root,'All books').disabled,false);f.h.unmount();
 });
 test('Settings exposes source choices separately from reading drafts and the reader sheet stays focused',()=>{
  const h=harness(),{SettingsSheet}=h.load('../src/components/SettingsSheet.tsx'),{INITIAL_SETTINGS}=h.load('../src/data/initialData.ts');
@@ -3541,7 +3533,7 @@ test('recovery-only selection supports accessibility actions, Select shown, sear
  assert.equal(selectionRows(root).length,1);assert.match(renderedText(root).replace(/\s+/g,' '),/1 selected book is outside this view/);labelled(root,'Deselect all shown books').onPress();root=f.render();assert.ok(labelled(root,'Remove 1 selected book'));f.h.unmount();
 });
 test('a missing-file book already in the library retains its ordinary removal flow',async()=>{
- let removed;const f=libraryHarness({selectedBookId:'Cloud',onRemoveBook:async id=>{removed=id;return {removed:true,message:'Removed'};}});
+ let removed;const f=libraryHarness({selectedBookId:'Cloud',showBookActions:true,onRemoveBook:async id=>{removed=id;return {removed:true,message:'Removed'};}});
  let root=f.render();assert.equal(labelled(root,'Reading text unavailable').disabled,true);
  labelled(root,'Manage removal of Cloud').onPress();root=f.render();const dialog=elements(root).find(node=>node.props?.title==='Cloud'&&node.props.onRemove);await dialog.props.onRemove();assert.equal(removed,'Cloud');f.h.unmount();
 });
@@ -3605,4 +3597,256 @@ test('outage alternatives exclude disabled, unreadable, unconfigured and incompa
  f.render();await flushNative();let root=chooseBookFilter(f,'Book language: French');await flushNative();root=f.render();
  assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel?.startsWith('Browse ')),false);
  f.props.sourceSettings={enabled:['standard'],status:'loading'};root=f.render();assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel==='Browse Standard Ebooks instead'),false);f.h.unmount();
+});
+
+test('header Community fills the screen through nested routes and Back returns to its caller', () => {
+  const h = harness({ moduleMocks: {
+    '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' },
+  } });
+  const { CommunityHome } = h.load('../src/components/CommunitySheet.tsx');
+  let closed = 0;
+  const entry = h.render(CommunityHome, { close: () => closed++, signIn() {} });
+  const render = () => h.render(entry.type, entry.props);
+  let root = render();
+  assert.equal(root.type, 'Modal');
+  assert.equal(root.props.presentationStyle, 'fullScreen');
+  const book = { book_key: 'example', title: 'Example', author: 'Writer' };
+  const guest = () => elements(root).find(node => node.type?.name === 'GuestReviews').props;
+  guest().open({ screen: 'book', book });
+  root = render();
+  assert.equal(root.props.presentationStyle, 'fullScreen');
+  assert.equal(guest().book, book);
+  root.props.onRequestClose();
+  root = render();
+  assert.equal(guest().book, undefined);
+  assert.equal(closed, 0);
+  labelled(root, 'Back').onPress();
+  assert.equal(closed, 1);
+  h.unmount();
+});
+
+test('guests reach published ratings and text reviews from Community and a book without signing in', async () => {
+  const book = { book_key: 'openlibrary-OL123W', title: 'Example', author: 'Writer' };
+  for (const initial of [{ screen: 'home' }, { screen: 'book', book }]) {
+    const calls = [];
+    const modules = { './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {}, '../lib/community': { community: {
+      ratingCount: async () => 27,
+      publicReviews: async (key, page) => { calls.push([key, page]); return []; },
+    }, PAGE_SIZE: 20 } };
+    const entryHarness = harness({ moduleMocks: modules, runEffects: true });
+    const { CommunityHome, BookRatingEntry } = entryHarness.load('../src/components/CommunitySheet.tsx');
+    const Entry = initial.book ? BookRatingEntry : CommunityHome;
+    const entryProps = { source: book, resolveBook: async () => book, signIn: () => assert.fail('Unexpected sign-in') };
+    const render = () => entryHarness.render(Entry, entryProps);
+    render(); await flushNative(); render(); await flushNative();
+    if (initial.book) labelled(render(), '27 readers rated').onPress();
+    const sheet = elements(render()).find(n => n.type?.name === 'CommunitySheet');
+    entryHarness.unmount();
+    const guest = elements(entryHarness.render(sheet.type, sheet.props)).find(n => n.type?.name === 'GuestReviews');
+    assert.ok(guest);
+    entryHarness.unmount();
+    const guestPage = entryHarness.render(guest.type, guest.props);
+    const pages = elements(guestPage).find(n => n.type?.name === (initial.book ? 'BookReviews' : 'Pages')).props;
+    await pages.load(1);
+    assert.deepEqual(calls, [[initial.book?.book_key, 1]]);
+    for (const review of [{ rating: 4, body: '' }, { rating: null, body: 'Loved the ending.' }]) {
+      const row = pages.item({ ...book, ...review, handle: 'reader' });
+      const rendered = entryHarness.render(row.type, row.props);
+      const caption = rendered.props.accessibilityLabel;
+      assert.equal(rendered.type, initial.book ? 'View' : 'Pressable');
+      assert.equal(elements(rendered).some(node => node.type?.name === 'Jacket'), !initial.book);
+      assert.ok(caption.includes('@reader'));
+      assert.ok(caption.includes(review.body || '4 / 5 stars'));
+    }
+  }
+});
+
+test('book reviews preview one row, expand in place, append another batch and collapse', async () => {
+  const h = harness({ runEffects: true, moduleMocks: { './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {},
+    '../lib/community': { PAGE_SIZE: 20, community: { ratingCount: async () => 23, publicReviews: async () => [] } } } });
+  const { BookRatingEntry } = h.load('../src/components/CommunitySheet.tsx');
+  const book = { book_key: 'example', title: 'Example', author: 'Reader' };
+  const props = { source: book, resolveBook: async () => book, signIn: async () => {} };
+  const renderEntry = () => h.render(BookRatingEntry, props);
+  renderEntry(); await flushNative(); renderEntry(); await flushNative();
+  labelled(renderEntry(), '23 readers rated').onPress();
+  const sheet = elements(renderEntry()).find(n => n.type?.name === 'CommunitySheet');
+  h.unmount();
+  const guest = elements(h.render(sheet.type, sheet.props)).find(n => n.type?.name === 'GuestReviews');
+  h.unmount();
+  const list = elements(h.render(guest.type, guest.props)).find(n => n.type?.name === 'BookReviews');
+  h.unmount();
+  const calls = [];
+  const listProps = { ...list.props, item: n => React.createElement('Text', { key: n }, String(n)),
+    load: async p => { calls.push(p); return Array.from({ length: p ? 3 : 21 }, (_, i) => p * 20 + i); } };
+  const parent = () => h.render(list.type, listProps);
+  const batches = root => elements(root).filter(n => n.type?.name === 'ReviewBatch');
+  const first = batches(parent())[0];
+  first.props.more();
+  const expanded = batches(parent())[0];
+  expanded.props.more();
+  const appended = parent();
+  const [previous, next] = batches(appended);
+  assert.equal(previous.props.page, 0); assert.equal(next.props.page, 1);
+  elements(appended).find(n => n.props?.label === 'Show fewer reviews').props.onPress();
+  assert.equal(batches(parent()).length, 1); assert.equal(batches(parent())[0].props.preview, true);
+  h.unmount();
+  async function checkBatch(batch, expectedRows, canExpand) {
+    h.render(batch.type, batch.props); await flushNative();
+    const root = h.render(batch.type, batch.props);
+    assert.equal(elements(root).filter(n => n.type === 'Text').length, expectedRows);
+    assert.equal(elements(root).some(n => n.props?.label === 'Show more reviews'), canExpand);
+    h.unmount();
+  }
+  await checkBatch(first, 1, true);
+  await checkBatch(expanded, 20, true);
+  await checkBatch(next, 3, false);
+  assert.deepEqual(calls, [0, 0, 1]);
+});
+
+test('rating total requests an exact count of non-null stars scoped to the book and the current reader role', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const requests = [];
+  let total = '143';
+  const supabase = createClient('https://folio.example', 'test-key', { auth: { persistSession: false, autoRefreshToken: false }, global: {
+    fetch: async (url, init) => {
+      requests.push({ url: new URL(url), method: init.method, prefer: new Headers(init.headers).get('prefer') });
+      return new Response(null, { status: 200, headers: total === null ? {} : { 'Content-Range': '*/' + total } });
+    },
+  } });
+  const { community } = harness({ moduleMocks: { './supabase': { supabase } } }).load('../src/lib/community.ts');
+  assert.equal(await community.ratingCount('openlibrary-OL123W', false), 143);
+  total = '0';
+  assert.equal(await community.ratingCount('openlibrary-OL123W', true), 0);
+  assert.deepEqual(requests.map(r => r.url.pathname), ['/rest/v1/reader_public_reviews', '/rest/v1/reader_reviews']);
+  for (const r of requests) {
+    assert.equal(r.method, 'HEAD'); assert.equal(r.prefer, 'count=exact');
+    assert.equal(r.url.searchParams.get('book_key'), 'eq.openlibrary-OL123W');
+    assert.equal(r.url.searchParams.get('rating'), 'not.is.null');
+  }
+  total = null;
+  await assert.rejects(community.ratingCount('other', false), /count unavailable/i);
+});
+
+test('publishing a notebook entry sends only the selected text and only after choosing a list', async () => {
+  const published = [];
+  const community = {
+    profile: async () => ({ handle: 'alice' }),
+    publishPassage: async (list, entry) => { published.push({ list, entry }); },
+  };
+  const actions = { me: 'owner', profile: { handle: 'alice' }, run: action => action(), open() {} };
+  const h = harness({ runEffects: true, readContext: () => actions, moduleMocks: {
+    '../lib/community': { community, PAGE_SIZE: 20 }, './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {},
+  } });
+  const { NotebookListEntry } = h.load('../src/components/CommunitySheet.tsx');
+  const entry = savedHighlight('one', { text: 'Passage', note: 'Reflection' });
+  const props = { entry, userId: 'owner', signIn: async () => {} };
+  labelled(h.render(NotebookListEntry, props), 'Add to list from A book').onPress();
+  const sheet = elements(h.render(NotebookListEntry, props)).find(n => n.type?.name === 'CommunitySheet');
+  h.unmount();
+  h.render(sheet.type, sheet.props); await flushNative();
+  const picker = elements(h.render(sheet.type, sheet.props)).find(n => n.type?.name === 'PublishPassage');
+  h.unmount();
+  const render = () => h.render(picker.type, picker.props);
+  const chooseList = root => elements(root).find(n => n.type?.name === 'Pages').props.item({ id: 'list', name: 'Favorites' }).props.onPress();
+  let root = render();
+  assert.deepEqual(published, []);
+  await chooseList(root);
+  elements(root).find(n => n.props?.label === 'Note').props.onPress();
+  root = render();
+  assert.equal(published.length, 1);
+  await chooseList(root);
+  assert.deepEqual(published, [
+    { list: 'list', entry: { entry_id: 'one', kind: 'highlight', body: 'Passage', book_title: 'A book' } },
+    { list: 'list', entry: { entry_id: 'one', kind: 'note', body: 'Reflection', book_title: 'A book' } },
+  ]);
+  h.unmount();
+});
+
+test('the Profile tab offers Google sign-in, offline reading progress, notebook and Settings', async () => {
+  const h = harness({ moduleMocks: { '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' } } });
+  const { ReaderProfilePage } = h.load('../src/components/CommunitySheet.tsx');
+  let resumed, openedNotebook = false, openedAccount = false, signIns = 0;
+  const shelf = { current: { id: 'one', title: 'My book', author: 'Writer', progressPercent: 12, currentPage: 6 }, bookStatus: 'ready', noteStatus: 'ready',
+    notes: [{ note: 'A private note' }], streakDays: 3, finishedThisYear: 2, openAccount: () => { openedAccount = true; }, bottomSpace: 80, resume: id => { resumed = id; }, openNotebook: () => { openedNotebook = true; } };
+  const host = h.render(ReaderProfilePage, { library: [], shelf, signIn: async () => { signIns++; }, close() {} });
+  const profile = h.render(host.type, host.props);
+  const banner = elements(profile).find(node => node.type?.name === 'ProfileBanner');
+  const guestCard = h.render(banner.type, banner.props);
+  assert.match(renderedText(guestCard), /Guest reader/);
+  await labelled(guestCard, 'Sign in with Google').onPress();
+  assert.equal(signIns, 1);
+  const personal = elements(profile).find(node => node.type?.name === 'PersonalReading');
+  h.unmount();
+  const local = h.render(personal.type, personal.props);
+  const resume = labelled(local, 'Resume My book');
+  assert.deepEqual(resume.accessibilityValue, { text: '12% read' }); resume.onPress();
+  elements(local).find(node => node.type === 'Pressable' && renderedText(node).includes('My notebook')).props.onPress();
+  labelled(local, 'Account and backup').onPress();
+  assert.equal(openedAccount, true);
+  assert.equal(resumed, 'one'); assert.equal(openedNotebook, true);
+  assert.match(renderedText(local), /A private note/);
+  const empty = h.render(personal.type, { shelf: { ...shelf, current: undefined, notes: [] } });
+  assert.match(renderedText(empty), /No notes yet/);
+  assert.ok(!elements(empty).some(node => node.props?.accessibilityLabel === 'Resume My book'));
+  const { Header } = h.load('../src/components/Header.tsx');
+  let route;
+  h.unmount();
+  const header = h.render(Header, { activeTab: 'profile', onTabChange: tab => { route = tab; } });
+  assert.ok(!elements(header).some(node => node.props?.accessibilityLabel === 'Account and backup'));
+  labelled(header, 'Settings').onPress(); assert.equal(route, 'settings');
+  const settingsHeader = h.render(Header, { activeTab: 'settings', onTabChange: tab => { route = tab; } });
+  assert.ok(!elements(settingsHeader).some(node => node.props?.accessibilityLabel === 'Account and backup'));
+  labelled(settingsHeader, 'Back to Profile').onPress(); assert.equal(route, 'profile');
+  h.unmount();
+});
+
+test('Community occupies the last header action and shares the centered Search button layout', () => {
+  const h = harness();
+  const { Header } = h.load('../src/components/Header.tsx');
+  let opened = 0;
+  for (const activeTab of ['library', 'notebook', 'reading', 'settings']) {
+    const root = h.render(Header, { activeTab, onOpenCommunity: () => opened++ });
+    const buttons = elements(root).filter(node => node.type === 'Pressable');
+    const community = labelled(root, 'Community');
+    assert.equal(buttons.at(-1).props, community);
+    assert.equal(community.style.alignItems, 'center');
+    assert.equal(community.style.justifyContent, 'center');
+    assert.equal(community.style.height, community.style.width);
+    if (activeTab === 'library') assert.equal(community.style, labelled(root, 'Search Library').style);
+    community.onPress();
+  }
+  assert.equal(opened, 4);
+  h.unmount();
+});
+
+test('Library settings apply independent switches using Keep Changes', async () => {
+  const h = harness();
+  const { SettingsSheet } = h.load('../src/components/SettingsSheet.tsx');
+  const { INITIAL_SETTINGS } = h.load('../src/data/initialData.ts');
+  let changes;
+  const props = { settings: INITIAL_SETTINGS, onSave: async value => { changes = value; return true; }, onClose() {} };
+  const render = () => h.render(SettingsSheet, props);
+  labelled(render(), 'Library').onPress();
+  labelled(render(), 'Today’s reading').onValueChange(false);
+  assert.equal(labelled(render(), 'Continue reading').value, true);
+  await labelled(render(), 'Keep Changes').onPress();
+  assert.deepEqual(changes, { showTodayReading: false });
+  h.unmount();
+});
+
+test('enlarging a cover preserves its binding and closing the viewer returns to the thumbnail', () => {
+  const h = harness({ moduleMocks: { 'expo-linear-gradient': { LinearGradient: 'LinearGradient' } } });
+  const { ExpandableCover, BookCover } = h.load('../src/components/BookCover.tsx');
+  for (const style of ['typographic', 'image']) {
+    const props = { book: { title: 'Amber', author: 'A', coverUrl: 'file:///cover.jpg', coverTint: 'sage' }, style };
+    let root = h.render(ExpandableCover, props);
+    labelled(root, 'Enlarge cover of Amber').onPress(); root = h.render(ExpandableCover, props);
+    const preview = elements(root).find(node => node.type === BookCover && node.props.enlarged);
+    assert.equal(preview.props.book, props.book);
+    assert.equal(preview.props.style, style);
+    labelled(root, 'Close enlarged cover').onPress(); root = h.render(ExpandableCover, props);
+    assert.equal(elements(root).some(node => node.props?.enlarged), false);
+  }
+  h.unmount();
 });

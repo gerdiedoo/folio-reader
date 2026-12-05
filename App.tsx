@@ -30,7 +30,10 @@ import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
-import { ProfileModal } from './src/components/ProfileModal';
+import { CommunityHome, BookRatingEntry, NotebookListEntry, ReaderProfilePage } from './src/components/CommunitySheet';
+import { continueReadingBook } from './src/lib/libraryBrowser';
+import { sharedBook } from './src/lib/communityBooks';
+import { AccountScreen } from './src/components/AccountScreen';
 import { JumpTarget, ReaderView } from './src/components/ReaderView';
 import { SearchModal } from './src/components/SearchModal';
 import { createBookPageCache } from './src/lib/bookPageCache';
@@ -106,7 +109,7 @@ function getLocalDateKey(): string {
 
 type PortableJob = { kind: 'export'; includeOriginals: boolean } | { kind: 'restore'; backup: PreparedBackup; preferences: boolean; recoverMatching?: boolean } | { kind: 'remove'; bookIds: readonly string[]; recoveryIds?: readonly string[] };
 interface ReadingSpaceProps { user: UserProfile | null; scope: string; hasLegacyData: boolean; authError?: string; onClearAuthError?: () => void }
-function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob }: ReadingSpaceProps & { onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult> }) {
+function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob, removalNotice }: ReadingSpaceProps & { removalNotice?: string; onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult> }) {
   const storage = useMemo(() => createReplicatedStore(createLocalStore(scope), randomUUID, Boolean(user)), [scope]);
   const { loadJSON, removeBookFiles, saveJSON, savePages } = storage;
   const epubSources = useEpubSourcePreferences(storage);
@@ -115,6 +118,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   const cloud = useMemo(() => createSyncAccountRepository(supabase, user?.id ?? null, storage), [user?.id, storage]);
   const { fetchBooksFromSupabase, fetchReadingGoalFromSupabase, fetchLibraryBackup, saveLibraryBackup, upsertBookToSupabase, upsertReadingGoalToSupabase } = cloud;
   const { message: toastMessage, showMessage: showToast } = useFeedbackMessage();
+  useEffect(() => { if (removalNotice) showToast(removalNotice); }, [removalNotice, showToast]);
   const highlightArchive = useHighlightArchive(storage, cloud, showToast);
   const highlights = highlightArchive.items;
   const lexiconArchive = useLexiconArchive(storage, cloud, showToast);
@@ -127,6 +131,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   }, storage.storageKey('bookmarks')), [storage]);
   const parseEpubFile = (uri: string, name: string) => parseEpubForStore(uri, name, storage);
   const loadAdded = () => loadAddedForStore(storage);
+  const resolveCommunityBook = useCallback(async (book: Book | CatalogBook) =>
+    sharedBook(book, 'epubUrl' in book || book.communityKey ? undefined : await loadAddedForStore(storage)), [storage]);
   const rememberAdded = (current: Record<string, string>, id: string, bookId: string) => rememberAddedForStore(current, id, bookId, storage);
   const insets = useSafeAreaInsets();
 
@@ -177,7 +183,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     });
   }
   const [currentBookId, setCurrentBookId] = useState<string>('');
+  const [actionBookId, setActionBookId] = useState<string | null>(null);
   const [bookDetailsId, setBookDetailsId] = useState<string | null>(null);
+  useEffect(() => { setActionBookId(null); }, [bookDetailsId]);
   const removingBook = useRef(false);
   const savingCover = useRef(false);
   const [availableBookIds, setAvailableBookIds] = useState<string[]>([]);
@@ -191,9 +199,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
 
   useEffect(() => {
-    if (activeTab !== 'reading') return;
+    if (activeTab !== 'reading' && activeTab !== 'settings') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setActiveTab('library');
+      setActiveTab(activeTab === 'settings' ? 'profile' : 'library');
       return true;
     });
     return () => subscription.remove();
@@ -228,8 +236,16 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   const [isSettingsSheetOpen, setIsSettingsSheetOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [librarySearchRequest, setLibrarySearchRequest] = useState(0);
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
-  useEffect(() => { if (authError) setIsProfileOpen(true); }, [authError]);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [communityOpen, setCommunityOpen] = useState(false);
+  useEffect(() => {
+    if (!authError) return;
+    navigationGeneration.current++;
+    setOpeningBookId(null);
+    setCommunityOpen(false);
+    setActiveTab('profile');
+    setAccountOpen(true);
+  }, [authError]);
   const [libraryBookmarksOpen, setLibraryBookmarksOpen] = useState(false);
   const [syncReviewOpen, setSyncReviewOpen] = useState(false);
   const [dictionaryState, setDictionaryState] = useState<{ isOpen: boolean; word: string; context?: string; bookId?: string; source?: { page: number; chapter: string; anchor?: SourceAnchor } }>({
@@ -355,7 +371,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         activeTab === 'reading' &&
         !!currentBookId &&
         !!customPagesMap[currentBookId]?.length &&
-        !isProfileOpen &&
+        !communityOpen &&
         !isSearchOpen &&
         !isSettingsSheetOpen &&
         !dictionaryState.isOpen &&
@@ -424,7 +440,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     dictionaryState.isOpen,
     flashcardItem,
     hydrated,
-    isProfileOpen,
+    communityOpen,
     isSearchOpen,
     isSettingsSheetOpen,
   ]);
@@ -458,9 +474,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     try {
       const backup = await fetchLibraryBackup(user.id);
       const matchingEntry = matchingLibraryBackupEntry(book, backup ?? []);
-      if (!matchingEntry || !hasBackupReadingProgress(matchingEntry)) return book;
+      if (!matchingEntry) return book;
       const result = restoreLibraryProgress(book, matchingEntry, pages);
-      showToast(backupProgressNotice(result));
+      if (hasBackupReadingProgress(matchingEntry)) showToast(backupProgressNotice(result));
       return result.book;
     } catch (err) {
       console.warn(`Could not restore saved progress for "${book.title}":`, err);
@@ -869,7 +885,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
   // ---- Layout ----
   const reading = activeTab === 'reading';
-  const topPad = reading && isImmersiveMode ? insets.top + 8 : insets.top + HEADER_HEIGHT + 4;
+  const showingAccount = activeTab === 'profile' && accountOpen;
+  const topPad = showingAccount || (reading && isImmersiveMode) ? insets.top + 8 : insets.top + HEADER_HEIGHT + 4;
   const bottomSpace = NAV_SPACE + insets.bottom;
   const readingBottomSpace = insets.bottom + 8;
   const palette = createPalette(settings.theme);
@@ -882,28 +899,28 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         hidden={reading && isImmersiveMode}
       />
 
-      <Header
+      {!showingAccount && <Header
+        onOpenCommunity={() => setCommunityOpen(true)}
         activeTab={activeTab}
         onTabChange={tab => { if (tab !== 'reading') { navigationGeneration.current++; setOpeningBookId(null); } setActiveTab(tab); }}
         onOpenSearch={() => activeTab === 'library' ? setLibrarySearchRequest(value => value + 1) : setIsSearchOpen(true)}
-        onOpenProfile={() => setIsProfileOpen(true)}
         visible={isNavVisible && !isImmersiveMode}
-        userAvatar={user?.avatarUrl}
-        detailsTitle={
-          activeTab === 'library' && bookDetailsId
-            ? books.find((book) => book.id === bookDetailsId)?.title ?? 'Book details'
-            : undefined
-        }
+        showBookDetails={activeTab === 'library' && bookDetailsId !== null}
+        onToggleBookActions={() => setActionBookId(current => current === bookDetailsId ? null : bookDetailsId)}
+        bookActionsOpen={!!bookDetailsId && actionBookId === bookDetailsId}
         onBackFromDetails={() => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(null); }}
-      />
+      />}
 
-      <View style={[styles.main, activeTab === 'library' && { paddingHorizontal: 0 }, { paddingTop: topPad, paddingBottom: reading ? 0 : 0 }]}>
+      <View style={[styles.main, (activeTab === 'library' || activeTab === 'profile') && { paddingHorizontal: 0 }, { paddingTop: topPad, paddingBottom: reading ? 0 : 0 }]}>
         <View style={{ flex: activeTab === 'library' ? 1 : 0, display: activeTab === 'library' ? 'flex' : 'none' }} accessibilityElementsHidden={activeTab !== 'library'} importantForAccessibility={activeTab === 'library' ? 'auto' : 'no-hide-descendants'}>
           <LibraryView
             visible={activeTab === 'library'}
+            showTodayReading={settings.showTodayReading}
+            showContinueReading={settings.showContinueReading}
             searchRequest={librarySearchRequest}
             onSearchRequestHandled={() => setLibrarySearchRequest(0)}
             storage={storage}
+            renderCommunity={book => <BookRatingEntry key={book.id} source={book} library={books} userId={user?.id} resolveBook={resolveCommunityBook} signIn={handleGoogleSignIn} />}
             sourceSettings={epubSources}
             bookmarkCount={bookmarks.length}
             onOpenBookmarks={() => setLibraryBookmarksOpen(true)}
@@ -913,13 +930,15 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             libraryStatus={libraryStatus}
             recoveryBooks={recoveryBooks}
             selectedBookId={bookDetailsId}
+            showBookActions={!!bookDetailsId && actionBookId === bookDetailsId}
+            closeBookActions={() => setActionBookId(null)}
             onSelectBook={id => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(id); }}
             readingGoal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
             globalCoverStyle={settings.defaultCoverStyle || 'image'}
             onOpenBook={handleOpenBook}
             onAddEpubBook={handleAddEpubBook}
             onIncomingBookSaved={id => { if (activeTab === 'library') setBookDetailsId(id); }}
-            incomingPaused={isProfileOpen || isSearchOpen || dictionaryState.isOpen || libraryBookmarksOpen || syncReviewOpen || !!upgradeDraft}
+            incomingPaused={accountOpen || communityOpen || isSearchOpen || dictionaryState.isOpen || libraryBookmarksOpen || syncReviewOpen || !!upgradeDraft}
             onSetBookFinished={handleSetBookFinished}
             onPrepareReadingCopy={handlePrepareReadingCopy}
             onRestoreImportedProgress={handleRestoreImportedProgress}
@@ -969,7 +988,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             jumpTarget={jumpTarget}
             onJumpHandled={nonce => setJumpTarget(previous => previous?.nonce === nonce ? null : previous)}
             bottomSpace={readingBottomSpace}
-            playbackBlocked={isSettingsSheetOpen || isSearchOpen || isProfileOpen || dictionaryState.isOpen || Boolean(flashcardItem)}
+            playbackBlocked={isSettingsSheetOpen || isSearchOpen || communityOpen || dictionaryState.isOpen || Boolean(flashcardItem)}
           />
         )}
 
@@ -995,13 +1014,45 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onJumpToReader={handleJumpToReader}
             onAddReflectionNote={handleAddReflectionNote}
             onDeleteHighlight={handleDeleteHighlight}
-            onAddHighlight={handleAddHighlight}
+            renderListAction={entry => <NotebookListEntry entry={entry} userId={user?.id} signIn={handleGoogleSignIn} />}
             onOpenFlashcard={(item) => setFlashcardItem(item)}
             showToast={showToast}
             bottomInset={insets.bottom}
           />
         )}
 
+        {showingAccount && (
+          <AccountScreen
+            goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
+            hasLegacyData={hasLegacyData}
+            authError={authError}
+            libraryStatus={libraryStatus}
+            bookCount={books.length}
+            user={user}
+            onClose={() => setAccountOpen(false)}
+            onGoogleSignIn={handleGoogleSignIn}
+            onSignOut={handleSignOut}
+            onBackupLibrary={handleBackupLibrary}
+            onRestoreLibrary={handleRestoreLibrary}
+            onChooseSafetyCopy={choosePortableBackup}
+            onExportSafetyCopy={includeOriginals => onPortableJob({ kind: 'export', includeOriginals })}
+            onRestoreSafetyCopy={(backup, preferences, recoverMatching) => onPortableJob({ kind: 'restore', backup, preferences, recoverMatching })}
+            syncSummary={accountSync.summary}
+            lastVerifiedAt={accountSync.lastVerifiedAt}
+            onSyncNow={user ? accountSync.retry : undefined}
+            syncBusy={accountSync.busy}
+            onReviewConflicts={accountSync.status.conflicts.length ? () => setSyncReviewOpen(true) : undefined}
+            showToast={showToast}
+          />
+        )}
+        {activeTab === 'profile' && !accountOpen && <ReaderProfilePage library={books} userId={user?.id} signIn={handleGoogleSignIn}
+          close={() => setActiveTab('library')} shelf={{
+            current: continueReadingBook(books, new Set(availableBookIds)),
+            bookStatus: libraryStatus, noteStatus: highlightArchive.status,
+            notes: highlights.filter(entry => entry.note?.trim()), openNotebook: () => setActiveTab('notebook'),
+            openAccount: () => setAccountOpen(true), streakDays: readingGoal.streakDays, finishedThisYear: finishedThisYear(books),
+            resume: handleOpenBook, bottomSpace, resolveBook: resolveCommunityBook,
+          }} />}
         {activeTab === 'settings' && (
           <SettingsSheet sourceSettings={epubSources}
             settings={settings}
@@ -1010,7 +1061,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             saveNotice={readerSettings.notice}
             saveBusy={readerSettings.busy}
             onRetry={readerSettings.retry}
-            onClose={() => setActiveTab('settings')}
+            onClose={() => setActiveTab('profile')}
             bottomSpace={bottomSpace}
           />
         )}
@@ -1059,34 +1110,10 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
           setLibraryBookmarksOpen(false); void handleJumpToReader(bookmark.bookId, bookmark.pageNumber, bookmark.anchor);
         }}
       />}
+      {communityOpen && <CommunityHome library={books} userId={user?.id} signIn={handleGoogleSignIn} close={() => setCommunityOpen(false)} />}
       {syncReviewOpen && <SyncReviewModal conflicts={accountSync.status.conflicts} onClose={() => setSyncReviewOpen(false)} onResolve={async (record, choice) => {
         await cloud.sync.resolve(record.kind, record.id, record.token, record.account.revision, choice); accountSync.retry();
       }} />}
-      {isProfileOpen && (
-        <ProfileModal
-          goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
-          hasLegacyData={hasLegacyData}
-          authError={authError}
-          libraryStatus={libraryStatus}
-          bookCount={books.length}
-          user={user}
-          onClose={() => setIsProfileOpen(false)}
-          onGoogleSignIn={handleGoogleSignIn}
-          onSignOut={handleSignOut}
-          onBackupLibrary={handleBackupLibrary}
-          onRestoreLibrary={handleRestoreLibrary}
-          onChooseSafetyCopy={choosePortableBackup}
-          onExportSafetyCopy={includeOriginals => onPortableJob({ kind: 'export', includeOriginals })}
-          onRestoreSafetyCopy={(backup, preferences, recoverMatching) => onPortableJob({ kind: 'restore', backup, preferences, recoverMatching })}
-          syncSummary={accountSync.summary}
-          lastVerifiedAt={accountSync.lastVerifiedAt}
-          onSyncNow={user ? accountSync.retry : undefined}
-          syncBusy={accountSync.busy}
-          onReviewConflicts={accountSync.status.conflicts.length ? () => { setIsProfileOpen(false); setSyncReviewOpen(true); } : undefined}
-          showToast={showToast}
-        />
-      )}
-
       {dictionaryState.isOpen && (
         <DictionaryModal
           initialWord={dictionaryState.word}
@@ -1120,11 +1147,11 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         />
       )}
 
-      {!isSearchOpen && (
+      {!isSearchOpen && !showingAccount && (
         <BottomNav
           activeTab={activeTab}
           onTabChange={tab => { if (tab !== 'reading') { navigationGeneration.current++; setOpeningBookId(null); } setActiveTab(tab); }}
-          visible={activeTab !== 'reading' && !bookDetailsId && isNavVisible && !isImmersiveMode}
+          visible={activeTab !== 'reading' && !(activeTab === 'library' && bookDetailsId) && isNavVisible && !isImmersiveMode}
         />
       )}
       <Toast message={toastMessage} bottom={bottomSpace - 8 + 12} />
@@ -1167,9 +1194,9 @@ function ReadingSpace(props: ReadingSpaceProps) {
           const titles = await removeBooksWithRecovery(storage, job.bookIds, job.recoveryIds);
           let filesRemain = true;
           try { filesRemain = (await createLibraryStore(storage).cleanupFiles(storage.removeBookFiles)).pendingFileRemovals.length > 0; } catch { /* Retry on reopening. */ }
-          const result = { removed: true, message: `${titles.length === 1 ? `“${titles[0]}”` : `${titles.length} books`} removed on this device.${filesRemain ? ' Some local files still need cleanup.' : ''}` };
+          const result = { removed: true, message: `${titles.length === 1 ? 'Book' : `${titles.length} books`} removed.${filesRemain ? ' File cleanup pending.' : ''}` };
           removalReply.current?.(result); removalReply.current = null;
-          if (active) { setMessage(result.message); setPhase('done'); }
+          if (active) { setMessage(result.message); setPhase('ready'); }
         } else setPhase('ready');
       } catch (error) {
         let pending = true, importPending = false;
@@ -1191,9 +1218,9 @@ function ReadingSpace(props: ReadingSpaceProps) {
     if (running.current) return Promise.resolve({ removed: false, message: 'Another library operation is still in progress.' });
     return new Promise(resolve => { removalReply.current = resolve; requestJob({ kind: 'remove', bookIds: [...bookIds], recoveryIds: [...recoveryIds] }); });
   };
-  if (phase === 'ready') return <FolioApp {...props} onPortableJob={requestJob} onRemovalJob={requestRemoval} />;
+  if (phase === 'ready') return <FolioApp {...props} removalNotice={job?.kind === 'remove' ? message : undefined} onPortableJob={requestJob} onRemovalJob={requestRemoval} />;
   return <View style={[styles.app, styles.center, { padding: 24, gap: 16 }]}>
-    {phase === 'working' ? <>
+    {phase === 'working' && job?.kind === 'remove' ? <ActivityIndicator accessibilityLabel="Removing books" /> : phase === 'working' ? <>
       <ActivityIndicator accessibilityLabel={job?.kind === 'export' ? 'Preparing safety copy' : 'Opening and recovering your reading space'} />
       <Text accessibilityLiveRegion="polite">{job?.kind === 'export' ? 'Preparing your safety copy…' : 'Checking and saving your reading space…'}</Text>
     </> : <>

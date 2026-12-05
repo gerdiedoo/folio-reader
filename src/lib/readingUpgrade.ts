@@ -5,7 +5,7 @@ import { createBookmark } from './bookmarks';
 
 export function readingUpgrade(original: Book, book: Book, pages: BookContentPage[], highlights: HighlightEntry[], vocabulary: LexiconEntry[], bookmarks: Bookmark[]) {
   if (original.documentFingerprint && original.documentFingerprint !== book.documentFingerprint) throw Error('The saved EPUB differs from this book’s edition. Import it separately.');
-  book = { ...book, title: `${book.title} · Updated copy` };
+  book = { ...book, communityKey: original.communityKey, title: `${book.title} · Updated copy` };
   const locate = (quote: string) => {
     if (!quote.trim()) return null;
     const matches: { page: BookContentPage; anchor: NonNullable<ReturnType<typeof sourceAnchorForQuote>> }[] = [];
