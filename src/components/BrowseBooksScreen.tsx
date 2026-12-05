@@ -44,6 +44,8 @@ import { BookDownloadProgress } from './BookDownloadProgress';
 import { ExternalBookSearch } from './ExternalBookSearch';
 
 interface Props {
+  initialBook?: CatalogBook;
+  embedded?: boolean;
   renderCommunity?: (book: CatalogBook) => React.ReactNode;
   sourceSettings?: EpubSourceControls;
   downloads?: DownloadControls;
@@ -170,7 +172,7 @@ export const BookRow = React.memo<RowProps>(({ item, status, disabled, progressP
 // Screen
 // ---------------------------------------------------------------------------
 export const BrowseBooksScreen: React.FC<Props> = ({
-  storage, downloads, sourceSettings,
+  initialBook, embedded = false, storage, downloads, sourceSettings,
   books,
   availableBookIds,
   viewMode,
@@ -260,7 +262,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     const failed = downloads.jobs.filter(job => job.state === 'error');
     setDownloadErrors(Object.fromEntries(failed.flatMap(job => [[job.item.id, job.error || 'Download failed'], ...(job.item.discoveryWorkId ? [[job.item.discoveryWorkId, job.error || 'Download failed']] : [])])));
   }, [downloads?.jobs]);
-  const [selectedBook, setSelectedBook] = useState<CatalogBook | null>(null);
+  const [selectedBook, setSelectedBook] = useState<CatalogBook | null>(initialBook ?? null);
   const [detailState, setDetailState] = useState<{ id: string; book?: CatalogBook; error?: string; loading: boolean } | null>(null);
   const [detailRetry, setDetailRetry] = useState(0);
   const detailSourcesKey = sources.enabled.join(',');
@@ -319,6 +321,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
   const generation = useRef(0);
   const moreRequest = useRef<AbortController | null>(null);
   useEffect(() => {
+    if (initialBook) return;
     const gen = ++generation.current;
     const ctrl = new AbortController();
     moreRequest.current?.abort();
@@ -369,7 +372,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
       moreRequest.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly, checkedSourcesKey, language]);
+  }, [query, effectiveTopic, catalogSort, source, reloadNonce, sourceGoogleKey, sourceKeyLoading, discoveryCache, checkedOnly, checkedSourcesKey, language, initialBook]);
 
   // debounce the search box
   useEffect(() => {
@@ -641,28 +644,20 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     </Pressable>
   </View>;
 
-  return (
-    <Modal
-      visible
-      animationType={reducedMotion ? 'none' : 'slide'}
-      onRequestClose={() => {
-        if (filterDraft) {
-          setFilterDraft(null);
-        } else if (duplicateBook) {
-          setDuplicateBook(null);
-          pendingGet.current = false;
-        } else if (selectedBook) {
-          setSelectedBook(null);
-        } else {
-          close();
-        }
-      }}
-      statusBarTranslucent
-    >
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
+  const back = () => {
+    if (filterDraft) setFilterDraft(null);
+    else if (duplicateBook) {
+      setDuplicateBook(null);
+      pendingGet.current = false;
+    } else if (selectedBook && !initialBook) setSelectedBook(null);
+    else close();
+  };
+
+  const screen = (
+      <View style={[styles.screen, !embedded && { paddingTop: insets.top }]}>
         {/* Header */}
         <View style={styles.header}>
-          <Pressable onPress={() => selectedBook ? setSelectedBook(null) : close()} disabled={!selectedBook && active?.phase === 'preparing'} accessibilityState={{ disabled: !selectedBook && active?.phase === 'preparing' }} accessibilityRole="button" style={styles.backBtn} accessibilityLabel={selectedBook ? 'Back to books' : 'Back to library'}>
+          <Pressable onPress={back} disabled={!selectedBook && active?.phase === 'preparing'} accessibilityState={{ disabled: !selectedBook && active?.phase === 'preparing' }} accessibilityRole="button" style={styles.backBtn} accessibilityLabel={initialBook ? 'Back' : selectedBook ? 'Back to books' : 'Back to library'}>
             <Icon name="arrow_back" size={22} color={palette.onSurface} />
           </Pressable>
           <View style={{ flex: 1 }}>
@@ -674,7 +669,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
         {active && <BookDownloadProgress phase={active.phase} percent={active.progressPercent} onCancel={() => downloads ? downloads.cancel() : transfer.current?.abort()} />}
         {/* Results */}
         <View style={{ flex: 1, width: '100%', maxWidth: 768, alignSelf: 'center' }}>
-        <View style={{ flex: 1 }} pointerEvents={selectedBook ? 'none' : 'auto'}
+        {!initialBook && <View style={{ flex: 1 }} pointerEvents={selectedBook ? 'none' : 'auto'}
           accessibilityElementsHidden={!!selectedBook} importantForAccessibility={selectedBook ? 'no-hide-descendants' : 'auto'}>
         {searchBar}
         <FlatList
@@ -711,7 +706,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           initialNumToRender={8}
           windowSize={7}
         />
-        </View>
+        </View>}
         {keySetupOpen && <GoogleBooksSetup store={keyStore} hasKey={Boolean(googleKey)} loading={keyLoading} loadError={keyLoadError}
           onRetry={() => setKeyRetry(value => value + 1)} onSaved={key => { setGoogleKey(key); setKeyLoadError(false); }} onClose={() => setKeySetupOpen(false)} />}
         {detailBook && <ScrollView key={detailBook.id} style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
@@ -862,6 +857,10 @@ export const BrowseBooksScreen: React.FC<Props> = ({
           </View>
         ) : null}
       </View>
+  );
+  return embedded ? screen : (
+    <Modal visible animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={back} statusBarTranslucent>
+      {screen}
     </Modal>
   );
 };

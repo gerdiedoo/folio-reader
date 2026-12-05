@@ -9,7 +9,7 @@ import { type } from '../theme';
 import { community, PAGE_SIZE, type Comment, type ConnectionKind, type ListPassage, type Reader, type ReadingList, type Review } from '../lib/community';
 import { BookMasthead, Jacket, JacketContext, ReviewRow, type CommunityJacket } from './CommunityArtwork';
 import type { CatalogBook } from '../lib/catalog';
-import { CommunityBookDetails } from './CommunityBookDetails';
+import type { RenderCommunityBookDetails } from './CommunityBookDetails';
 import type { Book, HighlightEntry } from '../types';
 import { sharedBook, type SharedBook } from '../lib/communityBooks';
 import { displayedBookProgress } from '../lib/libraryBrowser';
@@ -541,14 +541,6 @@ function ShelfBook({ book, remove, removeLabel }: { book: SharedBook; remove?: (
       style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[type.labelMd, { color: p.primary }]}>{removeLabel ?? 'Remove'}</Text></Pressable>}
   </View>;
 }
-function SharedBookPage({ book, onOpenLibrary }: { book: SharedBook; onOpenLibrary?: (id: string) => void }) {
-  const { library, open } = useActions();
-  const local = library?.find(item => sharedBook(item).book_key === book.book_key);
-  return <CommunityBookDetails book={book} local={local}
-    onOpenLibrary={local && onOpenLibrary ? () => onOpenLibrary(local.id) : undefined}
-    onReviews={() => open({ screen: 'book', book })} />;
-}
-
 function Readlist({ owner }: { owner: string }) {
   const books = useCallback((p: number) => community.readlist(owner, p), [owner]);
   return <Pages grid load={books} empty="No books to show. Tap the rating count on a book to save it here." item={b => <ShelfBook key={b.book_key} book={b} />} />;
@@ -673,19 +665,19 @@ function BookPage({ book }: { book: SharedBook }) {
   </>;
 }
 
-type EntryProps = { library?: Book[]; openLibraryBook?: (id: string) => void; userId?: string; signIn(): Promise<void> };
+type EntryProps = { library?: Book[]; renderBookDetails?: RenderCommunityBookDetails; userId?: string; signIn(): Promise<void> };
 
-export function CommunityHome({ library, userId, signIn, close, openLibraryBook }: EntryProps & { close(): void }) {
-  return <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={close} openLibraryBook={openLibraryBook} />;
+export function CommunityHome({ library, userId, signIn, close, renderBookDetails }: EntryProps & { close(): void }) {
+  return <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={close} renderBookDetails={renderBookDetails} />;
 }
 
-export function NotebookListEntry({ entry, userId, signIn, library }: EntryProps & { entry: HighlightEntry }) {
+export function NotebookListEntry({ entry, userId, signIn, library, renderBookDetails }: EntryProps & { entry: HighlightEntry }) {
   const [open, setOpen] = useState(false);
   const palette = useAppTheme();
   return <><Pressable accessibilityRole="button" accessibilityLabel={'Add to list from ' + entry.bookTitle}
     onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}>
     <Text style={[type.labelMd, { color: palette.primary }]}>Add to list</Text>
-  </Pressable>{open && <CommunitySheet library={library} userId={userId} signIn={signIn} initial={{ screen: 'publish', entry }} close={() => setOpen(false)} />}</>;
+  </Pressable>{open && <CommunitySheet library={library} userId={userId} signIn={signIn} initial={{ screen: 'publish', entry }} renderBookDetails={renderBookDetails} close={() => setOpen(false)} />}</>;
 }
 
 function PublishPassage({ entry }: { entry: HighlightEntry }) {
@@ -722,26 +714,27 @@ function ratingLabel(count: number | undefined, error?: string) {
   return count === 1 ? '1 reader rated' : count.toLocaleString() + ' readers rated';
 }
 
-export function BookRatingEntry({ source, resolveBook, library, userId, signIn }: EntryProps & {
-  source: Book | CatalogBook; resolveBook(book: Book | CatalogBook): Promise<SharedBook>;
+export function BookRatingEntry({ source, resolveBook, library, userId, signIn, renderBookDetails, onReviews, sharedEntry }: EntryProps & {
+  onReviews?: () => void; sharedEntry?: SharedBook; source: Book | CatalogBook; resolveBook(book: Book | CatalogBook): Promise<SharedBook>;
 }) {
   const p = useAppTheme();
   const [open, setOpen] = useState(false);
   const [revision, refresh] = useState(0);
-  const book = useLoad(useCallback(() => resolveBook(source), [source, resolveBook]), 0);
-  const count = useRatingCount(book.value?.book_key, !!userId, revision);
+  const book = useLoad(useCallback(() => sharedEntry ? Promise.resolve(sharedEntry) : resolveBook(source), [sharedEntry, source, resolveBook]), 0);
+  const communityRevision = useContext(ActionsContext)?.revision ?? 0;
+  const count = useRatingCount(book.value?.book_key, !!userId, revision + communityRevision);
   const error = book.error || count.error;
   const label = count.value === 0 && !error ? 'Be the first to rate' : ratingLabel(count.value, error);
   return <><Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={book.error ? 'Retry loading this book' : 'Open ratings, reviews and lists'}
-    disabled={!book.value && !book.error} onPress={() => book.value ? setOpen(true) : book.retry()}
+    disabled={!book.value && !book.error} onPress={() => book.value ? (onReviews ? onReviews() : setOpen(true)) : book.retry()}
     style={[styles.row, { minHeight: 44, justifyContent: 'center' }]}>
     <Text style={[type.labelLg, { color: p.primary }]}>{count.value ? '★' : '☆'}  {label}</Text><Icon name="chevron_right" size={16} color={p.muted} />
   </Pressable>{book.value && open && <CommunitySheet library={library} jacket={source} userId={userId}
-    initial={{ screen: 'book', book: book.value }} signIn={signIn} close={() => { setOpen(false); refresh(n => n + 1); }} />}</>;
+    initial={{ screen: 'book', book: book.value }} renderBookDetails={renderBookDetails} signIn={signIn} close={() => { setOpen(false); refresh(n => n + 1); }} />}</>;
 }
-export function ReaderProfilePage({ library, userId, shelf, signIn, close, openLibraryBook }: EntryProps & { shelf: PersonalShelf; close(): void }) {
+export function ReaderProfilePage({ library, userId, shelf, signIn, close, renderBookDetails }: EntryProps & { shelf: PersonalShelf; close(): void }) {
   return <CommunitySheet initial={{ screen: 'profile', owner: userId ?? '', handle: '' }} library={library}
-    userId={userId} signIn={signIn} close={close} shelf={shelf} openLibraryBook={openLibraryBook} />;
+    userId={userId} signIn={signIn} close={close} shelf={shelf} renderBookDetails={renderBookDetails} />;
 }
 
 export function ReaderProfileSettings({ userId, signIn, currentReading, close }: EntryProps & {
@@ -751,7 +744,7 @@ export function ReaderProfileSettings({ userId, signIn, currentReading, close }:
     signIn={signIn} currentReading={currentReading} close={close} />;
 }
 
-function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf, currentReading, openLibraryBook }: { openLibraryBook?: (id: string) => void; shelf?: PersonalShelf; currentReading?: CurrentReading; library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
+function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf, currentReading, renderBookDetails }: { renderBookDetails?: RenderCommunityBookDetails; shelf?: PersonalShelf; currentReading?: CurrentReading; library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
   const palette = useAppTheme();
   const jackets = useMemo(() => {
     const map = new Map<string, CommunityJacket>();
@@ -806,9 +799,10 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
     </ActionsContext.Provider>
   );
   const requestBack = () => { if (!pending.current) back(); };
+  const showingDetails = route.screen === 'book-details' && !!renderBookDetails;
   const publicProfile = route.screen === 'profile' && route.owner !== userId;
   const content = <JacketContext.Provider value={jackets}><ActionsContext.Provider value={actions}>
-      {!rootProfile && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: fullPage ? 'row-reverse' : 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
+      {!rootProfile && !showingDetails && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: fullPage ? 'row-reverse' : 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
         <View style={{ flex: 1 }}>{!publicProfile && <Label heading>{title}</Label>}</View><Pressable accessibilityRole="button" accessibilityLabel={fullPage || stack.length > 1 ? 'Back' : 'Close'} onPress={requestBack}
           disabled={busy} style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
           <Icon name={fullPage || stack.length > 1 ? 'arrow_back' : 'close'} color={palette.muted} size={22} />
@@ -818,6 +812,15 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
         {stack.map((route, index) => {
           const active = index === stack.length - 1;
           const rootProfile = !!shelf && index === 0;
+          if (route.screen === 'book-details' && renderBookDetails) {
+            return <ActivePageContext.Provider key={index} value={active}>
+              <View pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
+                importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+                style={active ? { flex: 1 } : [StyleSheet.absoluteFill, { opacity: 0 }]}>
+                {renderBookDetails(route.book, requestBack, shelf ? () => {} : close, book => open({ screen: 'book', book }))}
+              </View>
+            </ActivePageContext.Provider>;
+          }
           return <ActivePageContext.Provider key={index} value={active}>
             <ScrollView pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
               importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
@@ -828,7 +831,7 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
                 <ProfileBanner onSignIn={() => run(signIn)} busy={busy} />
                 <PersonalReading shelf={shelf} />
               </>
-                : route.screen === 'book-details' ? <SharedBookPage book={route.book} onOpenLibrary={openLibraryBook} />
+                : route.screen === 'book-details' ? <BookPage book={route.book} />
                 : !userId && route.screen === 'publish' ? <Button label="Sign in to share a passage" onPress={() => run(signIn)} />
                 : !userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
                 : profile.value === undefined ? <Wait {...profile} />
@@ -857,5 +860,5 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
       </SafeAreaProvider>
     </Modal>
   );
-  return <ModalShell align="bottom" maxWidth={560} onClose={requestBack}>{content}</ModalShell>;
+  return <ModalShell align="bottom" maxWidth={560} cardStyle={showingDetails ? { height: '88%' } : undefined} onClose={requestBack}>{content}</ModalShell>;
 }
