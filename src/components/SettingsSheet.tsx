@@ -15,6 +15,7 @@ import type { EpubSourceControls } from '../lib/epubSourcePreferences';
 import { EpubSourceSettings } from './EpubSourceSettings';
 
 interface SettingsSheetProps {
+  profileSettings?: React.ReactNode;
   sourceSettings?: EpubSourceControls;
   settings: ReadingSettings;
   onSave: (changes: Partial<ReadingSettings>) => Promise<boolean>;
@@ -29,7 +30,7 @@ interface SettingsSheetProps {
   bottomSpace?: number;
 }
 
-type SheetTab = 'font' | 'themes' | 'info' | 'sources' | 'library';
+type SheetTab = 'font' | 'themes' | 'info' | 'sources' | 'library' | 'profile';
 
 const TOTAL_STEPS = 8;
 
@@ -54,7 +55,7 @@ const MARGIN_OPTIONS: { id: Margins; icon: IconName }[] = [
 
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
-  settings, sourceSettings,
+  settings, sourceSettings, profileSettings,
   onSave,
   onClose,
   saveStatus = 'ready',
@@ -123,6 +124,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     { id: 'themes', label: 'Themes', icon: 'palette' },
     { id: 'info', label: 'Reading Info', icon: 'speed' },
     ...(!isSheetOnly ? [{ id: 'library' as const, label: 'Library', icon: 'local_library' as const }] : []),
+    ...(!isSheetOnly && profileSettings ? [{ id: 'profile' as const, label: 'Profile', icon: 'account_circle' }] : []),
     ...(!isSheetOnly && sourceSettings ? [{ id: 'sources' as const, label: 'Book sources', icon: 'hub' }] : []),
   ];
 
@@ -485,9 +487,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </View>)}
         </View>}
 
+        {activeTab === 'profile' && profileSettings}
         {activeTab === 'sources' && sourceSettings && <EpubSourceSettings sources={sourceSettings} />}
 
-        {activeTab !== 'sources' && (saveStatus === 'loading' || saveNotice || error) && (
+        {activeTab !== 'sources' && activeTab !== 'profile' && (saveStatus === 'loading' || saveNotice || error) && (
           <View style={styles.card}>
             <Text accessibilityLiveRegion="polite" style={[type.bodySm, { color: colors.onSurface }]}>
               {saveStatus === 'loading' ? 'Loading saved reading preferences…' : error || saveNotice}
@@ -500,7 +503,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </View>
         )}
 
-        {activeTab !== 'sources' && <View style={styles.actionRow}>
+        {activeTab !== 'sources' && activeTab !== 'profile' && <View style={styles.actionRow}>
           <Pressable disabled={locked} onPress={reset} accessibilityRole="button" accessibilityLabel="Reset Defaults" accessibilityState={{ disabled: locked }} style={[styles.actionBtn, styles.actionSlot, { backgroundColor: colors.surfaceContainer }]}>
             <Text style={[styles.actionText, { color: colors.muted }]}>Reset Defaults</Text>
           </Pressable>

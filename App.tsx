@@ -30,7 +30,7 @@ import { Header, HEADER_HEIGHT } from './src/components/Header';
 import { useEpubSourcePreferences } from './src/lib/useEpubSourcePreferences';
 import { LibraryView } from './src/components/LibraryView';
 import { NotebookView } from './src/components/NotebookView';
-import { CommunityHome, BookRatingEntry, NotebookListEntry, ReaderProfilePage } from './src/components/CommunitySheet';
+import { CommunityHome, BookRatingEntry, NotebookListEntry, ReaderProfilePage, ReaderProfileSettings } from './src/components/CommunitySheet';
 import { continueReadingBook } from './src/lib/libraryBrowser';
 import { sharedBook } from './src/lib/communityBooks';
 import { AccountScreen } from './src/components/AccountScreen';
@@ -1055,6 +1055,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
           }} />}
         {activeTab === 'settings' && (
           <SettingsSheet sourceSettings={epubSources}
+            profileSettings={<ReaderProfileSettings userId={user?.id} signIn={handleGoogleSignIn}
+              currentReading={{ current: continueReadingBook(books, new Set(availableBookIds)), resolveBook: resolveCommunityBook }}
+              close={() => setActiveTab('profile')} />}
             settings={settings}
             onSave={saveSettingsFromSheet}
             saveStatus={readerSettings.status}
