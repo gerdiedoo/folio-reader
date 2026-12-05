@@ -16,7 +16,7 @@ import { ProgressBar } from './ui/ProgressBar';
 import { Icon } from './ui/Icon';
 import { ModalShell } from './ui/ModalShell';
 
-type Route = { screen: 'home' } | { screen: 'publish'; entry: HighlightEntry } | { screen: 'profile'; owner: string; handle: string } | { screen: 'readlist'; owner: string; handle?: string }
+type Route = { screen: 'home' } | { screen: 'profile-settings' } | { screen: 'publish'; entry: HighlightEntry } | { screen: 'profile'; owner: string; handle: string } | { screen: 'readlist'; owner: string; handle?: string }
   | { screen: 'thread'; list: ReadingList; parent: Comment } | { screen: 'connections'; owner: string; kind: ConnectionKind } | { screen: 'list'; list: ReadingList } | { screen: 'book'; book: SharedBook };
 type Actions = {
   library?: Book[]; me: string; profile: Reader | null; revision: number; busy: boolean;
@@ -205,8 +205,8 @@ function EditProfile({ reader, done }: { reader: Reader; done(): void }) {
     </View>
     <View style={styles.row}>
       <Button primary label="Save profile" disabled={!/^[a-z0-9_]{3,24}$/.test(handle)} onPress={() =>
-        run(() => community.editProfile(reader.user_id, handle, avatar), 'Profile updated.', done)} />
-      <Button label="Cancel" onPress={done} />
+        run(() => community.editProfile(reader.user_id, handle, avatar), 'Profile updated.')} />
+      <Button label="Back to Profile" onPress={done} />
     </View>
   </View>;
 }
@@ -381,7 +381,9 @@ function ProfileConnections({ owner }: { owner: string }) {
       onPress={() => run(() => follows ? community.unfollow(me, owner) : community.follow(me, owner))} />}
   </View>;
 }
-function PublicReading({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
+type CurrentReading = Pick<PersonalShelf, 'current' | 'resolveBook'>;
+
+function PublicReading({ owner, shelf }: { owner: string; shelf?: CurrentReading }) {
   const { me, revision, run } = useActions();
   const book = useLoad(useCallback(() => community.currentBook(owner), [owner]), revision);
   if (book.value === undefined) return <Wait {...book} />;
@@ -415,8 +417,6 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
   const { me, open, run, revision, profile, busy } = useActions();
   const p = useAppTheme();
   const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [sharing, setSharing] = useState(false);
   const [section, setSection] = useState<'Lists' | 'Notes' | 'Likes' | 'Reviews'>('Lists');
   const reader = useLoad(useCallback(() => me === owner ? Promise.resolve(profile) : community.profile(owner), [owner, me, profile]), revision);
   const lists = useCallback((page: number) => community.lists(owner, page), [owner]);
@@ -424,7 +424,7 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
   const likes = useCallback((page: number) => community.likedBooks(owner, page), [owner]);
   const notes = useCallback((page: number) => community.profileNotes(owner, page), [owner]);
   if (reader.value === undefined) return <Wait {...reader} />;
-  if (!reader.value) return me === owner ? <>{shelf && <PersonalReading shelf={shelf} />}<CreateProfile /></> : <Label>This profile is unavailable.</Label>;
+  if (!reader.value) return me === owner ? <>{shelf && <PersonalReading shelf={shelf} />}<Label>Open Settings → Profile to create your reader profile.</Label></> : <Label>This profile is unavailable.</Label>;
   const shared = reader.value.share_readlist;
   return <>
     <View style={styles.identity}>
@@ -437,8 +437,6 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
         <ProfileConnections owner={owner} />
       </View>
     </View>
-    {me === owner && <ProfileLink label={editing ? 'Close profile editor' : 'Edit profile'} onPress={() => setEditing(!editing)} />}
-    {editing && <EditProfile reader={reader.value} done={() => setEditing(false)} />}
     {shelf && <>
       <Label>{shelf.finishedThisYear} {shelf.finishedThisYear === 1 ? 'book' : 'books'} finished this year</Label>
       <PersonalReading shelf={shelf} part="book" />
@@ -469,14 +467,7 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
     {section === 'Likes' && <Pages grid load={likes} empty="No liked books yet." item={book => <ShelfBook key={book.book_key} book={book}
       remove={me === owner ? () => run(() => community.unlike(me, book.book_key)) : undefined} removeLabel="Unlike book" />} />}
     {section === 'Reviews' && <Pages load={reviews} empty="No reviews yet." item={r => <ReviewCard key={r.book_key} review={r} />} />}
-    {shelf && <>
-      <PersonalReading shelf={shelf} part="shortcuts" />
-      <ProfileLink label={sharing ? 'Hide sharing settings' : 'Profile sharing settings'} onPress={() => setSharing(!sharing)} />
-      {sharing && <>
-        <PublicReading owner={owner} shelf={shelf} />
-        <Button label={shared ? 'Make readlist private' : 'Show readlist on profile'} onPress={() => run(() => community.shareReadlist(me, !shared))} />
-      </>}
-    </>}
+    {shelf && <PersonalReading shelf={shelf} part="shortcuts" />}
   </>;
 }
 function ShelfBook({ book, remove, removeLabel }: { book: SharedBook; remove?: () => void; removeLabel?: string }) {
@@ -690,7 +681,14 @@ export function ReaderProfilePage({ library, userId, shelf, signIn, close }: Ent
     userId={userId} signIn={signIn} close={close} shelf={shelf} />;
 }
 
-function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf }: { shelf?: PersonalShelf; library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
+export function ReaderProfileSettings({ userId, signIn, currentReading, close }: EntryProps & {
+  currentReading: CurrentReading; close(): void;
+}) {
+  return <CommunitySheet initial={{ screen: 'profile-settings' }} userId={userId}
+    signIn={signIn} currentReading={currentReading} close={close} />;
+}
+
+function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf, currentReading }: { shelf?: PersonalShelf; currentReading?: CurrentReading; library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
   const palette = useAppTheme();
   const jackets = useMemo(() => {
     const map = new Map<string, CommunityJacket>();
@@ -725,7 +723,26 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
   const route = stack[stack.length - 1];
   const title = route.screen === 'thread' ? route.list.name : route.screen === 'connections' ? (route.kind === 'followers' ? 'Followers' : 'Following') : route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? 'Reading list' : route.screen === 'profile' ? 'Reader profile'
     : route.screen === 'readlist' ? route.owner === userId ? 'My readlist' : '@' + route.handle + '’s readlist' : 'Community';
-  const content = <JacketContext.Provider value={jackets}><ActionsContext.Provider value={{ library, me: userId ?? '', profile: profile.value ?? null, run, open, back, revision, busy }}>
+  const actions = { library, me: userId ?? '', profile: profile.value ?? null, run, open, back, revision, busy };
+  if (route.screen === 'profile-settings') return (
+    <ActionsContext.Provider value={actions}>
+      <View style={styles.group}>
+        {!!feedback && <Text accessibilityLiveRegion="polite" style={[type.labelLg, { color: palette.primary }]}>{feedback}</Text>}
+        <Label heading>Reader profile</Label>
+        {!userId ? <Button label="Sign in with Google" onPress={() => run(signIn)} />
+          : profile.value === undefined ? <Wait {...profile} />
+          : !profile.value ? <CreateProfile />
+          : <>
+            <EditProfile key={profile.value.handle} reader={profile.value} done={close} />
+            <Label heading>Sharing</Label>
+            <PublicReading owner={userId} shelf={currentReading} />
+            <Button label={profile.value.share_readlist ? 'Make readlist private' : 'Show readlist on profile'}
+              onPress={() => run(() => community.shareReadlist(userId, !profile.value?.share_readlist), 'Readlist visibility updated.')} />
+          </>}
+      </View>
+    </ActionsContext.Provider>
+  );
+  const content = <JacketContext.Provider value={jackets}><ActionsContext.Provider value={actions}>
       {!rootProfile && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: fullPage ? 'row-reverse' : 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
         <View style={{ flex: 1 }}><Label heading>{title}</Label></View><Pressable accessibilityRole="button" accessibilityLabel={fullPage || stack.length > 1 ? 'Back' : 'Close'} onPress={back}
           disabled={busy} style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>

@@ -273,6 +273,14 @@ test('PostgreSQL account isolation, migration and legacy preservation', { timeou
       sql(role(B, check(`(select count(*)=1 from reader_comment_threads where list_id='${list}')`, 'Published thread unavailable')));
       sql(role(A, `delete from reader_lists where id='${list}'; update reader_profiles set handle='first_reader', avatar=null where user_id='${A}';`));
     });
+    await t.test('the sample reader can be seeded twice and found by signed-in readers', () => {
+      sql(`alter table auth.users add raw_app_meta_data jsonb, add banned_until timestamptz,
+        add created_at timestamptz, add updated_at timestamptz;`);
+      const fixture = fs.readFileSync(path.join(root, 'supabase/fixtures/folio-sample-reader.sql'), 'utf8');
+      sql(fixture); sql(fixture);
+      sql(role(A, check("(select count(*)=1 from reader_profiles where handle='folio_sample')", 'Sample profile unavailable')
+        + check("(select count(*)=2 from reader_list_books where list_id='30e5ce8e-ae7b-4e08-9441-c138872557ed')", 'Sample list books unavailable')));
+    });
     await t.test('guests can read published ratings and review text without account access', () => {
       const guest = fs.readFileSync(path.join(root, 'supabase/migrations/202612040002_guest_reviews.sql'), 'utf8');
       sql(guest); sql(guest);
