@@ -1014,7 +1014,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onJumpToReader={handleJumpToReader}
             onAddReflectionNote={handleAddReflectionNote}
             onDeleteHighlight={handleDeleteHighlight}
-            renderListAction={entry => <NotebookListEntry entry={entry} userId={user?.id} signIn={handleGoogleSignIn} />}
+            renderListAction={entry => <NotebookListEntry library={books} entry={entry} userId={user?.id} signIn={handleGoogleSignIn} />}
             onOpenFlashcard={(item) => setFlashcardItem(item)}
             showToast={showToast}
             bottomInset={insets.bottom}
