@@ -1045,7 +1045,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             showToast={showToast}
           />
         )}
-        {activeTab === 'profile' && !accountOpen && <ReaderProfilePage library={books} userId={user?.id} signIn={handleGoogleSignIn}
+        {activeTab === 'profile' && !accountOpen && <ReaderProfilePage openLibraryBook={handleSelectBookDetails} library={books} userId={user?.id} signIn={handleGoogleSignIn}
           close={() => setActiveTab('library')} shelf={{
             current: continueReadingBook(books, new Set(availableBookIds)),
             bookStatus: libraryStatus, noteStatus: highlightArchive.status,
@@ -1113,7 +1113,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
           setLibraryBookmarksOpen(false); void handleJumpToReader(bookmark.bookId, bookmark.pageNumber, bookmark.anchor);
         }}
       />}
-      {communityOpen && <CommunityHome library={books} userId={user?.id} signIn={handleGoogleSignIn} close={() => setCommunityOpen(false)} />}
+      {communityOpen && <CommunityHome openLibraryBook={id => { setCommunityOpen(false); handleSelectBookDetails(id); }} library={books} userId={user?.id} signIn={handleGoogleSignIn} close={() => setCommunityOpen(false)} />}
       {syncReviewOpen && <SyncReviewModal conflicts={accountSync.status.conflicts} onClose={() => setSyncReviewOpen(false)} onResolve={async (record, choice) => {
         await cloud.sync.resolve(record.kind, record.id, record.token, record.account.revision, choice); accountSync.retry();
       }} />}

@@ -29,7 +29,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
   };
   const react = {
     ...React,
-    ...(readContext ? { useContext: readContext } : {}),
+    useContext: readContext ?? (context => context._currentValue),
     useMemo: memo,
     useCallback: (fn, deps) => memo(() => fn, deps),
     useEffect(fn, deps) {
@@ -115,6 +115,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     '../theme': theme, '../../theme': theme,
     './ui/Icon': { Icon: 'Icon' }, './ui/ModalShell': { ModalShell: 'ModalShell' },
     './ui/SeekBar': { SeekBar: 'SeekBar' },
+    './CommunityBookDetails': { CommunityBookDetails: 'CommunityBookDetails' },
     './CoverIllustration': { CoverIllustration: 'CoverIllustration' },
     'react-native-svg': { default: 'Svg', Circle: 'Circle', Path: 'Path', Rect: 'Rect' },
     './Icon': { Icon: 'Icon' },
@@ -3613,17 +3614,92 @@ test('header Community fills the screen through nested routes and Back returns t
   assert.equal(root.type, 'Modal');
   assert.equal(root.props.presentationStyle, 'fullScreen');
   const book = { book_key: 'example', title: 'Example', author: 'Writer' };
-  const guest = () => elements(root).find(node => node.type?.name === 'GuestReviews').props;
+  const guest = () => elements(root).filter(node => node.type?.name === 'GuestReviews').at(-1).props;
   guest().open({ screen: 'book', book });
   root = render();
   assert.equal(root.props.presentationStyle, 'fullScreen');
   assert.equal(guest().book, book);
+  const screens = elements(root).filter(node => node.type === 'ScrollView');
+  assert.equal(screens.length, 2);
+  assert.equal(screens[0].props.accessibilityElementsHidden, true);
+  assert.equal(screens[1].props.accessibilityElementsHidden, false);
   root.props.onRequestClose();
   root = render();
   assert.equal(guest().book, undefined);
   assert.equal(closed, 0);
   labelled(root, 'Back').onPress();
   assert.equal(closed, 1);
+  h.unmount();
+});
+
+test('a loaded Community page reactivates without fetching again until it is invalidated', async () => {
+  let active = true;
+  const actions = { revision: 0 };
+  const h = harness({ runEffects: true, readContext: context => context._currentValue === true ? active : actions, moduleMocks: {
+    '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' },
+  } });
+  const { CommunityHome } = h.load('../src/components/CommunitySheet.tsx');
+  const root = h.render(CommunityHome, { signIn() {}, close() {} });
+  h.unmount();
+  const guest = elements(h.render(root.type, root.props)).find(node => node.type?.name === 'GuestReviews');
+  h.unmount();
+  const pages = elements(h.render(guest.type, guest.props)).find(node => node.type?.name === 'Pages');
+  h.unmount();
+  let fetches = 0;
+  const props = { load: async () => { fetches++; return ['keep']; }, item: value => value, empty: 'Empty' };
+  const render = () => h.render(pages.type, props);
+  render(); await flushNative();
+  assert.match(renderedText(render()), /keep/);
+  active = false; render();
+  active = true;
+  assert.match(renderedText(render()), /keep/);
+  await flushNative();
+  assert.equal(fetches, 1);
+
+  active = false; actions.revision++; render();
+  await flushNative();
+  assert.equal(fetches, 1);
+  active = true; render();
+  await flushNative();
+  assert.equal(fetches, 2);
+  h.unmount();
+});
+
+test('reader list books open details and expose reviews as a separate action', async () => {
+  let next;
+  const actions = { open: route => { next = route; }, library: [] };
+  const h = harness({ runEffects: true, readContext: context => context._currentValue === true ? true : actions, moduleMocks: {
+    '../lib/community': { community: { profile: async () => ({ user_id: 'reader', handle: 'reader' }) }, PAGE_SIZE: 20 },
+    'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' },
+  } });
+  const { CommunityHome } = h.load('../src/components/CommunitySheet.tsx');
+  const entry = h.render(CommunityHome, { userId: 'reader', close() {}, signIn() {} });
+  h.unmount();
+  const render = () => h.render(entry.type, entry.props);
+  render(); await flushNative();
+  let root = render();
+  elements(root).find(node => node.props?.value?.open).props.value.open({ screen: 'readlist', owner: 'reader' });
+  root = render();
+  const readlist = elements(root).find(node => node.type?.name === 'Readlist');
+  h.unmount();
+
+  const book = { book_key: 'openlibrary-OL450063W', title: 'Frankenstein', author: 'Mary Shelley' };
+  const pages = elements(h.render(readlist.type, readlist.props)).find(node => node.type?.name === 'Pages');
+  const shelf = pages.props.item(book);
+  h.unmount();
+  labelled(h.render(shelf.type, shelf.props), 'Frankenstein, Mary Shelley').onPress();
+  assert.deepEqual(next, { screen: 'book-details', book });
+  h.unmount();
+
+  render(); await flushNative();
+  root = render();
+  elements(root).find(node => node.props?.value?.open).props.value.open(next);
+  const detail = elements(render()).find(node => node.type?.name === 'SharedBookPage');
+  h.unmount();
+  const view = elements(h.render(detail.type, detail.props)).find(node => node.type === 'CommunityBookDetails');
+  assert.equal(view.props.book, book);
+  view.props.onReviews();
+  assert.deepEqual(next, { screen: 'book', book });
   h.unmount();
 });
 
