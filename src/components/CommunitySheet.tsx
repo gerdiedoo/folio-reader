@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { randomUUID } from 'expo-crypto';
 import { useAppTheme } from '../AppTheme';
 import { type } from '../theme';
@@ -590,15 +591,16 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (!pending.current) back(); return true; });
     return () => sub.remove();
   }, [shelf, stack.length, close]);
+  const fullPage = initial.screen === 'home';
   const rootProfile = !!shelf && stack.length === 1;
   const route = stack[stack.length - 1];
   const title = route.screen === 'thread' ? route.list.name : route.screen === 'connections' ? (route.kind === 'followers' ? 'Followers' : 'Following') : route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? route.list.name : route.screen === 'profile' ? 'Reader profile'
     : route.screen === 'readlist' ? route.owner === userId ? 'My readlist' : '@' + route.handle + '’s readlist' : 'Community';
   const content = <JacketContext.Provider value={jackets}><ActionsContext.Provider value={{ me: userId ?? '', profile: profile.value ?? null, run, open, back, revision, busy }}>
-      {!rootProfile && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
-        <View style={{ flex: 1 }}><Label heading>{title}</Label></View><Pressable accessibilityRole="button" accessibilityLabel={stack.length > 1 ? 'Back' : 'Close'} onPress={back}
+      {!rootProfile && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: fullPage ? 'row-reverse' : 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
+        <View style={{ flex: 1 }}><Label heading>{title}</Label></View><Pressable accessibilityRole="button" accessibilityLabel={fullPage || stack.length > 1 ? 'Back' : 'Close'} onPress={back}
           disabled={busy} style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
-          <Icon name={stack.length > 1 ? 'arrow_back' : 'close'} color={palette.muted} size={22} />
+          <Icon name={fullPage || stack.length > 1 ? 'arrow_back' : 'close'} color={palette.muted} size={22} />
         </Pressable>
       </View>}
       <ScrollView key={stack.length} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: shelf ? 20 : 16, paddingTop: rootProfile ? 8 : 16, paddingBottom: shelf?.bottomSpace ?? 16, gap: rootProfile ? 26 : 16 }}>
@@ -621,5 +623,18 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
           : <BookPage book={route.book} />}
       </ScrollView>
     </ActionsContext.Provider></JacketContext.Provider>;
-  return shelf ? content : <ModalShell align="bottom" maxWidth={560} onClose={() => { if (!pending.current) back(); }}>{content}</ModalShell>;
+  if (shelf) return content;
+  const requestBack = () => { if (!pending.current) back(); };
+  if (fullPage) return (
+    <Modal visible presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={requestBack}>
+      <SafeAreaProvider style={{ flex: 1, backgroundColor: palette.background }}>
+        <SafeAreaView style={{ flex: 1 }} accessibilityViewIsModal onAccessibilityEscape={requestBack}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+            {content}
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    </Modal>
+  );
+  return <ModalShell align="bottom" maxWidth={560} onClose={requestBack}>{content}</ModalShell>;
 }

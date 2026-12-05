@@ -3598,6 +3598,32 @@ test('outage alternatives exclude disabled, unreadable, unconfigured and incompa
  f.props.sourceSettings={enabled:['standard'],status:'loading'};root=f.render();assert.equal(elements(freeBookList(root).ListEmptyComponent).some(n=>n.props?.accessibilityLabel==='Browse Standard Ebooks instead'),false);f.h.unmount();
 });
 
+test('header Community fills the screen through nested routes and Back returns to its caller', () => {
+  const h = harness({ moduleMocks: {
+    '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' },
+  } });
+  const { CommunityHome } = h.load('../src/components/CommunitySheet.tsx');
+  let closed = 0;
+  const entry = h.render(CommunityHome, { close: () => closed++, signIn() {} });
+  const render = () => h.render(entry.type, entry.props);
+  let root = render();
+  assert.equal(root.type, 'Modal');
+  assert.equal(root.props.presentationStyle, 'fullScreen');
+  const book = { book_key: 'example', title: 'Example', author: 'Writer' };
+  const guest = () => elements(root).find(node => node.type?.name === 'GuestReviews').props;
+  guest().open({ screen: 'book', book });
+  root = render();
+  assert.equal(root.props.presentationStyle, 'fullScreen');
+  assert.equal(guest().book, book);
+  root.props.onRequestClose();
+  root = render();
+  assert.equal(guest().book, undefined);
+  assert.equal(closed, 0);
+  labelled(root, 'Back').onPress();
+  assert.equal(closed, 1);
+  h.unmount();
+});
+
 test('guests reach published ratings and text reviews from Community and a book without signing in', async () => {
   const book = { book_key: 'openlibrary-OL123W', title: 'Example', author: 'Writer' };
   for (const initial of [{ screen: 'home' }, { screen: 'book', book }]) {
