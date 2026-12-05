@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { colors, type } from '../theme';
@@ -11,13 +11,11 @@ import { Icon } from './ui/Icon';
 export const HEADER_HEIGHT = 64;
 
 interface HeaderProps {
-  communityEntry?: React.ReactNode;
+  onOpenCommunity: () => void;
   activeTab: TabType;
   onTabChange: (tab: TabType) => void;
   onOpenSearch: () => void;
-  onOpenProfile: () => void;
   visible?: boolean;
-  userAvatar?: string;
   showBookDetails?: boolean;
   bookActionsOpen?: boolean;
   onToggleBookActions?: () => void;
@@ -33,12 +31,10 @@ const TITLES: Record<TabType, string> = {
 };
 
 export const Header: React.FC<HeaderProps> = ({
-  activeTab, communityEntry,
+  activeTab, onOpenCommunity,
   onTabChange,
   onOpenSearch,
-  onOpenProfile,
   visible = true,
-  userAvatar,
   showBookDetails, bookActionsOpen, onToggleBookActions,
   onBackFromDetails,
 }) => {
@@ -123,7 +119,6 @@ export const Header: React.FC<HeaderProps> = ({
         <View style={styles.right}>
           {showBookDetails && <Pressable accessibilityRole="button" accessibilityLabel="Book actions" accessibilityState={{ expanded: bookActionsOpen }}
             onPress={onToggleBookActions} style={styles.iconBtn}><Icon name="more_horiz" size={24} color={palette.onSurface} /></Pressable>}
-          {!showBookDetails && activeTab === 'library' && communityEntry}
           {!showBookDetails && activeTab === 'profile' && <Pressable onPress={() => onTabChange('settings')} accessibilityRole="button" accessibilityLabel="Settings" style={styles.iconBtn}><Icon name="tune" size={22} color={palette.onSurface} /></Pressable>}
           {!showBookDetails && (activeTab === 'library' || activeTab === 'notebook') && (
             <Pressable onPress={onOpenSearch} accessibilityRole="button" accessibilityLabel={activeTab === 'library' ? 'Search Library' : 'Search Archive'} style={styles.iconBtn}>
@@ -131,15 +126,11 @@ export const Header: React.FC<HeaderProps> = ({
             </Pressable>
           )}
 
-          {!showBookDetails && activeTab !== 'profile' ? (
-            <Pressable onPress={onOpenProfile} accessibilityRole="button" accessibilityLabel={activeTab === 'settings' ? 'Account and backup' : 'Reader Profile'} style={styles.iconBtn}>
-              {userAvatar ? (
-                <Image source={{ uri: userAvatar }} style={[styles.avatar, { borderColor: palette.border }]} />
-              ) : (
-                <Icon name="account_circle" size={32} color={palette.muted} />
-              )}
+          {!showBookDetails && activeTab !== 'profile' && (
+            <Pressable onPress={onOpenCommunity} accessibilityRole="button" accessibilityLabel="Community" style={styles.iconBtn}>
+              <Icon name="people" size={24} color={palette.muted} />
             </Pressable>
-          ) : null}
+          )}
         </View>
       </View>
     </Animated.View>
@@ -187,12 +178,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 8,
-  },
-  avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(137,52,20,0.2)',
   },
 });

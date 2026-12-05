@@ -2636,14 +2636,14 @@ function accountHarness(overrides = {}) {
     '../lib/supabase': { SUPABASE_URL: 'https://test.supabase.co', getAuthRedirectUrl: () => 'folio-dev://auth/callback' },
     './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
-  const { ProfileModal } = h.load('../src/components/ProfileModal.tsx');
+  const { AccountScreen } = h.load('../src/components/AccountScreen.tsx');
   const events = [], messages = [];
   const props = { goal: { streakDays: 0, booksFinishedYear: 0, yearTargetBooks: 12 }, libraryStatus: 'ready', bookCount: 2, user: { id: 'user', fullName: 'Test Reader', email: 'reader@example.test' },
     onClose: () => events.push('close'), onGoogleSignIn: async () => events.push('signin'), onSignOut: async () => events.push('signout'),
     onBackupLibrary: async () => { events.push('backup'); return 2; },
     onRestoreLibrary: async () => ({ restored: 0, alreadyInLibrary: 0, skipped: 0, lookupFailed: 0, failures: [] }),
     showToast: value => messages.push(value), ...overrides };
-  return { h, props, events, messages, render: () => h.render(ProfileModal, props) };
+  return { h, props, events, messages, render: () => h.render(AccountScreen, props) };
 }
 
 test('account backup blocks duplicate/overlapping actions and dismissal until acknowledgement', async () => {
@@ -2651,7 +2651,7 @@ test('account backup blocks duplicate/overlapping actions and dismissal until ac
   const f = accountHarness({ onBackupLibrary: () => { calls++; return new Promise(done => { resolve = done; }); } });
   let root = f.render(); const backup = labelled(root, 'Back up library');
   const pending = backup.onPress(); backup.onPress(); root = f.render();
-  labelled(root, 'Restore library').onPress(); labelled(root, 'Sign out of Folio').onPress(); labelled(root, 'Close account').onPress(); labelled(root, 'Done with account').onPress(); root.props.onClose();
+  labelled(root, 'Restore library').onPress(); labelled(root, 'Sign out of Folio').onPress(); labelled(root, 'Back to Profile').onPress(); labelled(root, 'Done with account').onPress(); assert.equal(f.h.hardwareBack(), true);
   assert.equal(calls, 1); assert.deepEqual(f.events, []); assert.equal(labelled(root, 'Back up library').accessibilityState.busy, true);
   resolve(2); await pending; root = f.render(); assert.equal(labelled(root, 'Back up library').disabled, false); assert.match(renderedText(root), /Backed up 2 books/); f.h.unmount();
 });
@@ -2660,7 +2660,7 @@ test('account library actions cannot overwrite/restore an unchecked local librar
   for (const libraryStatus of ['loading', 'error']) {
     const f = accountHarness({ libraryStatus }); const root = f.render();
     for (const label of ['Back up library', 'Restore library']) { const button = labelled(root, label); assert.equal(button.disabled, true); await button.onPress(); }
-    assert.deepEqual(f.events, []); assert.equal(labelled(root, 'Close account').disabled, false); f.h.unmount();
+    assert.deepEqual(f.events, []); assert.equal(labelled(root, 'Back to Profile').disabled, false); f.h.unmount();
   }
 });
 
@@ -2731,7 +2731,7 @@ test('safety-copy selection is guarded while checking; restore needs a reviewed 
   const copy = { summary: { books: 2, originals: 1, readable: 2, highlights: 4, vocabulary: 3, bookmarks: 2 } };
   const f = accountHarness({ onChooseSafetyCopy: () => new Promise(done => { choose = done; }), onExportSafetyCopy: originals => exported.push(originals), onRestoreSafetyCopy: (value, preferences, matching) => copies.push([value, preferences, matching]) });
   let root = f.render(); const pending = labelled(root, 'Choose safety copy').onPress(); root = f.render();
-  assert.equal(labelled(root, 'Close account').disabled, true); labelled(root, 'Export safety copy').onPress(); assert.deepEqual(exported, []);
+  assert.equal(labelled(root, 'Back to Profile').disabled, true); labelled(root, 'Export safety copy').onPress(); assert.deepEqual(exported, []);
   choose(copy); await pending; root = f.render();
   assert.match(renderedText(root), /Review this safety copy/); assert.match(renderedText(root), /Matching identifiers and editions recover missing files/); assert.deepEqual(copies, []);
   labelled(root, 'Recover books from safety copy').onPress(); assert.deepEqual(copies, [[copy, false, true]]);
@@ -3607,12 +3607,12 @@ test('guests reach published ratings and text reviews from Community and a book 
       publicReviews: async (key, page) => { calls.push([key, page]); return []; },
     }, PAGE_SIZE: 20 } };
     const entryHarness = harness({ moduleMocks: modules, runEffects: true });
-    const { CommunityEntry, BookRatingEntry } = entryHarness.load('../src/components/CommunitySheet.tsx');
-    const Entry = initial.book ? BookRatingEntry : CommunityEntry;
+    const { CommunityHome, BookRatingEntry } = entryHarness.load('../src/components/CommunitySheet.tsx');
+    const Entry = initial.book ? BookRatingEntry : CommunityHome;
     const entryProps = { source: book, resolveBook: async () => book, signIn: () => assert.fail('Unexpected sign-in') };
     const render = () => entryHarness.render(Entry, entryProps);
     render(); await flushNative(); render(); await flushNative();
-    labelled(render(), initial.book ? '27 readers rated' : 'Community').onPress();
+    if (initial.book) labelled(render(), '27 readers rated').onPress();
     const sheet = elements(render()).find(n => n.type?.name === 'CommunitySheet');
     entryHarness.unmount();
     const guest = elements(entryHarness.render(sheet.type, sheet.props)).find(n => n.type?.name === 'GuestReviews');
@@ -3739,9 +3739,9 @@ test('publishing a notebook entry sends only the selected text and only after ch
 test('the Profile tab offers Google sign-in, offline reading progress, notebook and Settings', async () => {
   const h = harness({ moduleMocks: { '../lib/community': { community: {}, PAGE_SIZE: 20 }, 'expo-crypto': {}, './BookCover': { BookCover: 'BookCover' } } });
   const { ReaderProfilePage } = h.load('../src/components/CommunitySheet.tsx');
-  let resumed, openedNotebook = false, signIns = 0;
+  let resumed, openedNotebook = false, openedAccount = false, signIns = 0;
   const shelf = { current: { id: 'one', title: 'My book', author: 'Writer', progressPercent: 12, currentPage: 6 }, bookStatus: 'ready', noteStatus: 'ready',
-    notes: [{ note: 'A private note' }], bottomSpace: 80, resume: id => { resumed = id; }, openNotebook: () => { openedNotebook = true; } };
+    notes: [{ note: 'A private note' }], streakDays: 3, finishedThisYear: 2, openAccount: () => { openedAccount = true; }, bottomSpace: 80, resume: id => { resumed = id; }, openNotebook: () => { openedNotebook = true; } };
   const host = h.render(ReaderProfilePage, { library: [], shelf, signIn: async () => { signIns++; }, close() {} });
   const profile = h.render(host.type, host.props);
   const banner = elements(profile).find(node => node.type?.name === 'ProfileBanner');
@@ -3755,6 +3755,8 @@ test('the Profile tab offers Google sign-in, offline reading progress, notebook 
   const resume = labelled(local, 'Resume My book');
   assert.deepEqual(resume.accessibilityValue, { text: '12% read' }); resume.onPress();
   elements(local).find(node => node.type === 'Pressable' && renderedText(node).includes('My notebook')).props.onPress();
+  labelled(local, 'Account and backup').onPress();
+  assert.equal(openedAccount, true);
   assert.equal(resumed, 'one'); assert.equal(openedNotebook, true);
   assert.match(renderedText(local), /A private note/);
   const empty = h.render(personal.type, { shelf: { ...shelf, current: undefined, notes: [] } });
@@ -3767,8 +3769,27 @@ test('the Profile tab offers Google sign-in, offline reading progress, notebook 
   assert.ok(!elements(header).some(node => node.props?.accessibilityLabel === 'Account and backup'));
   labelled(header, 'Settings').onPress(); assert.equal(route, 'settings');
   const settingsHeader = h.render(Header, { activeTab: 'settings', onTabChange: tab => { route = tab; } });
-  assert.ok(labelled(settingsHeader, 'Account and backup'));
+  assert.ok(!elements(settingsHeader).some(node => node.props?.accessibilityLabel === 'Account and backup'));
   labelled(settingsHeader, 'Back to Profile').onPress(); assert.equal(route, 'profile');
+  h.unmount();
+});
+
+test('Community occupies the last header action and shares the centered Search button layout', () => {
+  const h = harness();
+  const { Header } = h.load('../src/components/Header.tsx');
+  let opened = 0;
+  for (const activeTab of ['library', 'notebook', 'reading', 'settings']) {
+    const root = h.render(Header, { activeTab, onOpenCommunity: () => opened++ });
+    const buttons = elements(root).filter(node => node.type === 'Pressable');
+    const community = labelled(root, 'Community');
+    assert.equal(buttons.at(-1).props, community);
+    assert.equal(community.style.alignItems, 'center');
+    assert.equal(community.style.justifyContent, 'center');
+    assert.equal(community.style.height, community.style.width);
+    if (activeTab === 'library') assert.equal(community.style, labelled(root, 'Search Library').style);
+    community.onPress();
+  }
+  assert.equal(opened, 4);
   h.unmount();
 });
 

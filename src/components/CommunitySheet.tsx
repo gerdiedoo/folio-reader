@@ -214,6 +214,9 @@ interface PersonalShelf {
   bookStatus: 'ready' | 'loading' | 'error';
   noteStatus: 'ready' | 'loading' | 'error';
   openNotebook(): void;
+  openAccount(): void;
+  streakDays: number;
+  finishedThisYear: number;
   resume(id: string): void;
   bottomSpace: number;
   resolveBook(book: Book): Promise<SharedBook>;
@@ -268,6 +271,15 @@ function PersonalReading({ shelf }: { shelf: PersonalShelf }) {
         <Text numberOfLines={preview && fontScale < 1.45 ? 2 : undefined} style={[type.bodySm, { color: p.muted }]}>
           {preview || (shelf.noteStatus === 'loading' ? 'Loading notes…' : shelf.noteStatus === 'error' ? 'Notes are unavailable.' : 'No notes yet. Highlight a passage to start.')}
         </Text>
+      </View>
+      <Icon name="chevron_right" size={20} color={p.muted} />
+    </Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="Account and backup" onPress={shelf.openAccount}
+      style={[styles.notebook, { borderColor: p.border }]}>
+      <Icon name="account_circle" size={20} color={p.primary} />
+      <View style={styles.profileCopy}>
+        <Text style={[type.labelLg, { color: p.onSurface }]}>Account and backup</Text>
+        <Text style={[type.bodySm, { color: p.muted }]}>{shelf.streakDays}-day streak · {shelf.finishedThisYear} finished this year</Text>
       </View>
       <Icon name="chevron_right" size={20} color={p.muted} />
     </Pressable>
@@ -479,13 +491,8 @@ function BookPage({ book }: { book: SharedBook }) {
 
 type EntryProps = { library?: Book[]; userId?: string; signIn(): Promise<void> };
 
-export function CommunityEntry({ library, userId, signIn }: EntryProps) {
-  const [open, setOpen] = useState(false);
-  const p = useAppTheme();
-  return <><Pressable accessibilityRole="button" accessibilityLabel="Community" onPress={() => setOpen(true)}
-    style={[styles.row, { minWidth: 44, minHeight: 44, justifyContent: 'center' }]}>
-    <Icon name="people" size={23} color={p.muted} />
-  </Pressable>{open && <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={() => setOpen(false)} />}</>;
+export function CommunityHome({ library, userId, signIn, close }: EntryProps & { close(): void }) {
+  return <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={close} />;
 }
 
 export function NotebookListEntry({ entry, userId, signIn }: Pick<EntryProps, 'userId' | 'signIn'> & { entry: HighlightEntry }) {

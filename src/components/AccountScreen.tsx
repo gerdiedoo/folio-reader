@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { PreparedBackup } from '../lib/portableBackup';
 import { colors, F, type } from '../theme';
@@ -7,10 +7,10 @@ import { AppPalette, useAppTheme } from '../AppTheme';
 import { ReadingGoal, UserProfile } from '../types';
 import { LibraryRestoreProgress, LibraryRestoreResult } from '../lib/catalog';
 import { Icon } from './ui/Icon';
-import { ModalShell } from './ui/ModalShell';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProgressBar } from './ui/ProgressBar';
 
-interface ProfileModalProps {
+interface AccountScreenProps {
   goal: ReadingGoal;
   hasLegacyData?: boolean;
   authError?: string;
@@ -54,7 +54,7 @@ const GoogleG: React.FC = () => (
   </Svg>
 );
 
-export const ProfileModal: React.FC<ProfileModalProps> = ({
+export const AccountScreen: React.FC<AccountScreenProps> = ({
   goal, hasLegacyData = false, authError,
   libraryStatus,
   bookCount,
@@ -68,6 +68,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   syncSummary, onReviewConflicts, onSyncNow, syncBusy, lastVerifiedAt,
   showToast,
 }) => {
+  const insets = useSafeAreaInsets();
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [action, setAction] = useState<'signin' | 'signout' | 'backup' | 'restore' | 'choose-copy' | null>(null);
@@ -89,6 +90,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const busy = action !== null;
   const libraryUnavailable = libraryStatus !== 'ready' || busy;
   const close = () => { if (!pending.current) onClose(); };
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!pending.current) onClose();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onClose]);
 
   const runAction = async (kind: NonNullable<typeof action>, operation: (token: number) => Promise<string>) => {
     if (!mounted.current || pending.current) return;
@@ -131,18 +140,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   });
 
   return (
-    <ModalShell onClose={close} maxWidth={384} cardStyle={{ maxHeight: '90%' }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <Icon name="account_circle" size={22} color={colors.primary} />
-          <Text accessibilityRole="header" style={styles.headerTitle}>Account</Text>
-        </View>
-        <Pressable onPress={close} disabled={busy} accessibilityRole="button" accessibilityLabel="Close account" accessibilityState={{ disabled: busy }} style={styles.closeBtn}>
-          <Icon name="close" size={20} color={colors.muted} />
+        <Pressable onPress={close} disabled={busy} accessibilityRole="button" accessibilityLabel="Back to Profile" accessibilityState={{ disabled: busy }} style={styles.closeBtn}>
+          <Icon name="arrow_back" size={22} color={colors.onSurface} />
         </Pressable>
+        <Text accessibilityRole="header" style={styles.headerTitle}>Account and backup</Text>
       </View>
-
-      <ScrollView style={{ flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: insets.bottom + 12 }} keyboardShouldPersistTaps="handled">
         {authError && !actionError && <Text accessibilityRole="alert" style={styles.feedback}>{authError}</Text>}
         {actionError && <Text accessibilityRole="alert" style={styles.feedback}>{actionError}</Text>}
         {actionMessage && <Text accessibilityLiveRegion="polite" style={styles.feedback}>{actionMessage}</Text>}
@@ -374,7 +379,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         </Pressable>
       </View>
       </ScrollView>
-    </ModalShell>
+    </View>
   );
 };
 
@@ -387,10 +392,9 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     borderBottomColor: colors.borderMid,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
   },
-  headerLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerTitle: { ...type.bodyMd, color: colors.onSurface, flexShrink: 1 },
+  headerTitle: { ...type.headlineSm, color: colors.onSurface, flexShrink: 1 },
   closeBtn: { width: 48, height: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   userCard: {
     padding: 16,
