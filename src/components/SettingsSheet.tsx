@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
 import appConfig from '../../app.json';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { READER_FONTS, normalizeReaderSettings, readerTextMetrics } from '../lib/readerPreferences';
@@ -508,7 +509,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           </Pressable>
         </View>}
         {!isSheetOnly && <Text style={{ ...type.bodySm, color: colors.muted, textAlign: 'center', paddingTop: 8 }}>
-          {process.env.EXPO_PUBLIC_APP_VARIANT === 'development' ? 'Folio Dev' : 'Folio'} {appConfig.expo.version}
+          {process.env.EXPO_PUBLIC_APP_VARIANT === 'development'
+            ? `Folio Dev ${nativeApplicationVersion ?? appConfig.expo.version}${nativeBuildVersion ? ` · Build ${nativeBuildVersion}` : ''}`
+            : `Folio ${appConfig.expo.version}`}
         </Text>}
       </ScrollView>
     </>

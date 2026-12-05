@@ -44,7 +44,8 @@
         "EXPO_PUBLIC_DEV_SUPABASE_KEY": "sb_publishable_9Y9vXw8A1skE2jzIc04DIA_slzNc75l"
       },
       "android": {
-        "buildType": "apk"
+        "buildType": "apk",
+        "autoIncrement": true
       }
     }
   },

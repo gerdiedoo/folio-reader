@@ -101,6 +101,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
   const dependencies = {
     react,
     'react-native': native,
+    'expo-application': { nativeApplicationVersion: null, nativeBuildVersion: null },
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' }, performAndroidHapticsAsync: async () => {}, impactAsync: async () => {} },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '../lib/useBookDownloads': { useBookDownloads: () => undefined },

@@ -69,6 +69,7 @@ test('dev-preview is a standalone APK using the EAS development environment', ()
   assert.equal(profiles['dev-preview'].environment, 'development');
   assert.equal(profiles['dev-preview'].env.EXPO_PUBLIC_APP_VARIANT, 'development');
   assert.equal(profiles['dev-preview'].android.buildType, 'apk');
+  assert.equal(profiles['dev-preview'].android.autoIncrement, true);
   assert.notEqual(profiles['dev-preview'].developmentClient, true);
 });
 

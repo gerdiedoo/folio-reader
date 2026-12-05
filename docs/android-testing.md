@@ -80,9 +80,11 @@ Manual dispatch is also declared, but GitHub normally requires the workflow to
 exist on the default branch before exposing that button.
 
 Open the run under the repository's **Actions** tab in your phone's browser. After
-it turns green, open its summary and tap **Download folio-dev-apk (ZIP)**, or find
-**folio-dev-apk** under **Artifacts**. GitHub requires sign-in for artifact downloads.
-Extract the ZIP in Android's Files app, then tap **folio-dev.apk** and install it
+the build job finishes, open the run summary and tap the APK download link.
+The ZIP and the APK inside include the app version and Android build number,
+such as `folio-dev-1.1.8-build-2.apk`. **Profile → Settings** shows the same two
+numbers. GitHub requires sign-in for artifact downloads.
+Extract the ZIP in Android's Files app, then tap the APK and install it
 over **Folio Dev**. Do not uninstall or clear app data; keep the main Folio app
 installed. The artifact is retained for seven days.
 
