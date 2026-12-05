@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -9,6 +9,7 @@ import { type } from '../theme';
 import { community, PAGE_SIZE, type Comment, type ConnectionKind, type ListPassage, type Reader, type ReadingList, type Review } from '../lib/community';
 import { BookMasthead, Jacket, JacketContext, ReviewRow, type CommunityJacket } from './CommunityArtwork';
 import type { CatalogBook } from '../lib/catalog';
+import { CommunityBookDetails } from './CommunityBookDetails';
 import type { Book, HighlightEntry } from '../types';
 import { sharedBook, type SharedBook } from '../lib/communityBooks';
 import { displayedBookProgress } from '../lib/libraryBrowser';
@@ -17,12 +18,13 @@ import { Icon } from './ui/Icon';
 import { ModalShell } from './ui/ModalShell';
 
 type Route = { screen: 'home' } | { screen: 'profile-settings' } | { screen: 'publish'; entry: HighlightEntry } | { screen: 'profile'; owner: string; handle: string } | { screen: 'readlist'; owner: string; handle?: string }
-  | { screen: 'thread'; list: ReadingList; parent: Comment } | { screen: 'connections'; owner: string; kind: ConnectionKind } | { screen: 'list'; list: ReadingList } | { screen: 'book'; book: SharedBook };
+  | { screen: 'thread'; list: ReadingList; parent: Comment } | { screen: 'connections'; owner: string; kind: ConnectionKind } | { screen: 'list'; list: ReadingList } | { screen: 'book'; book: SharedBook } | { screen: 'book-details'; book: SharedBook };
 type Actions = {
   library?: Book[]; me: string; profile: Reader | null; revision: number; busy: boolean;
   open: (route: Route) => void; back: () => void;
   run: (action: () => Promise<unknown>, message?: string, done?: () => void) => void;
 };
+const ActivePageContext = createContext(true);
 const ActionsContext = createContext<Actions | null>(null);
 const useActions = () => useContext(ActionsContext)!;
 const reason = (e: unknown) => e instanceof Error ? e.message : 'Could not load this page. Try again.';
@@ -33,6 +35,10 @@ const styles = StyleSheet.create({
   profileLink: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   profileTabs: { flexDirection: 'row', flexWrap: 'wrap', borderBottomWidth: StyleSheet.hairlineWidth },
   profileTab: { flexGrow: 1, minHeight: 44, padding: 6, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2 },
+  publicIdentity: { alignItems: 'center', gap: 12, marginBottom: 12 },
+  publicAvatar: { width: 76, height: 76, borderRadius: 38 },
+  centeredConnections: { alignItems: 'center', gap: 10 },
+  follow: { alignSelf: 'center', minWidth: 166, minHeight: 46, borderRadius: 24, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10 },
   avatar: { width: 60, height: 60, borderRadius: 30 },
   button: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center', borderRadius: 8 },
   banner: { borderRadius: 20, padding: 20, gap: 16 },
@@ -72,15 +78,27 @@ function Tile({ title, caption, onPress }: { title: string; caption?: string; on
 
 // Discard old responses when navigating, changing pages, retrying or switching accounts.
 function useLoad<T>(load: () => Promise<T>, revision: number) {
+  const activePage = useContext(ActivePageContext) !== false;
   const [attempt, retry] = useState(0);
   const [state, set] = useState<{ loader: typeof load; value?: T; error?: string }>();
+  const completed = useRef<{ load: typeof load; revision: number; attempt: number } | null>(null);
   useEffect(() => {
+    if (!activePage) return;
+    const previous = completed.current;
+    if (previous?.load === load && previous.revision === revision && previous.attempt === attempt) return;
     let active = true;
-    set(previous => previous?.loader === load ? { ...previous, error: undefined } : undefined);
-    void load().then(value => { if (active) set({ loader: load, value }); },
-      e => { if (active) set({ loader: load, error: reason(e) }); });
+    set(current => current?.loader === load ? { ...current, error: undefined } : undefined);
+    void load().then(value => {
+      if (!active) return;
+      completed.current = { load, revision, attempt };
+      set({ loader: load, value });
+    }, e => {
+      if (!active) return;
+      completed.current = { load, revision, attempt };
+      set({ loader: load, error: reason(e) });
+    });
     return () => { active = false; };
-  }, [load, revision, attempt]);
+  }, [load, revision, attempt, activePage]);
   return { ...(state?.loader === load ? state : undefined), retry: () => retry(n => n + 1) };
 }
 function Wait({ error, retry }: { error?: string; retry(): void }) {
@@ -363,8 +381,9 @@ function Connections({ owner, kind }: { owner: string; kind: ConnectionKind }) {
   return <Pages load={load} empty={kind === 'following' ? 'No readers followed yet.' : 'No followers yet.'} item={({ reader }) =>
     <Tile key={reader.user_id} title={'@' + reader.handle} onPress={() => open({ screen: 'profile', owner: reader.user_id, handle: reader.handle })} />} />;
 }
-function ProfileConnections({ owner }: { owner: string }) {
-  const { me, profile, open, run, revision } = useActions();
+function ProfileConnections({ owner, centered = false }: { owner: string; centered?: boolean }) {
+  const { me, profile, open, run, revision, busy } = useActions();
+  const p = useAppTheme();
   const stats = useLoad(useCallback(() => Promise.all([
     community.connectionCount(owner, 'followers'), community.connectionCount(owner, 'following'),
     me !== owner && profile ? community.follows(me, owner) : Promise.resolve(false),
@@ -375,24 +394,42 @@ function ProfileConnections({ owner }: { owner: string }) {
     { kind: 'followers' as const, label: followers + (followers === 1 ? ' follower' : ' followers') },
     { kind: 'following' as const, label: following + ' following' },
   ];
-  return <View style={styles.row}>
-    {links.map(({ kind, label }) => <ProfileLink key={kind} label={label} onPress={() => open({ screen: 'connections', owner, kind })} />)}
-    {me !== owner && profile && <Button label={follows ? 'Unfollow' : 'Follow'} primary={!follows}
-      onPress={() => run(() => follows ? community.unfollow(me, owner) : community.follow(me, owner))} />}
+  return <View style={centered ? styles.centeredConnections : styles.group}>
+    <View style={[styles.row, centered && { justifyContent: 'center', columnGap: 20 }]}>
+      {links.map(({ kind, label }) => <Pressable key={kind} accessibilityRole="button" disabled={busy}
+        onPress={() => open({ screen: 'connections', owner, kind })} style={styles.profileLink}>
+        <Text style={[type.bodySm, { color: p.muted }]}>{label}</Text>
+      </Pressable>)}
+    </View>
+    {me !== owner && profile && <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy}
+      onPress={() => run(() => follows ? community.unfollow(me, owner) : community.follow(me, owner))}
+      style={[styles.follow, { backgroundColor: follows ? p.surfaceContainer : p.primaryContainer }]}>
+      <Text style={[type.labelLg, { color: follows ? p.onSurface : p.onPrimaryContainer }]}>{follows ? 'Unfollow' : 'Follow'}</Text>
+    </Pressable>}
   </View>;
 }
 type CurrentReading = Pick<PersonalShelf, 'current' | 'resolveBook'>;
 
 function PublicReading({ owner, shelf }: { owner: string; shelf?: CurrentReading }) {
-  const { me, revision, run } = useActions();
+  const { me, revision, run, open, busy } = useActions();
+  const p = useAppTheme();
   const book = useLoad(useCallback(() => community.currentBook(owner), [owner]), revision);
   if (book.value === undefined) return <Wait {...book} />;
   const current = shelf?.current;
   return <View style={styles.group}>
-    {shelf ? book.value && <Label>On your public profile · {book.value.title}</Label> : <>
-      <Label heading>Currently reading</Label>
-      {book.value ? <BookMasthead book={book.value} /> : <Label>No book shared yet.</Label>}
-    </>}
+    {shelf ? book.value && <Label>On your public profile · {book.value.title}</Label> : book.value && (
+      <Pressable accessibilityRole="button" accessibilityLabel={'Book details for ' + book.value.title} disabled={busy}
+        onPress={() => { if (book.value) open({ screen: 'book-details', book: book.value }); }}
+        style={[styles.currentCard, { backgroundColor: p.surfaceContainer }]}>
+        <Jacket book={book.value} width={48} />
+        <View style={styles.profileCopy}>
+          <Text style={[type.bodySm, { color: p.muted }]}>Currently reading</Text>
+          <Text style={[type.headlineSm, { color: p.onSurface }]}>{book.value.title}</Text>
+          {!!book.value.author && <Text style={[type.bodySm, { color: p.muted }]}>{book.value.author}</Text>}
+        </View>
+        <Icon name="chevron_right" size={20} color={p.muted} />
+      </Pressable>
+    )}
     {me === owner && <View style={styles.row}>
       {shelf && current && <Button label="Share my current book" onPress={() => run(async () =>
         community.shareCurrent(me, await shelf.resolveBook(current)), 'Reading status shared.')} />}
@@ -417,8 +454,13 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
   const { me, open, run, revision, profile, busy } = useActions();
   const p = useAppTheme();
   const [creating, setCreating] = useState(false);
-  const [section, setSection] = useState<'Lists' | 'Notes' | 'Likes' | 'Reviews'>('Lists');
-  const reader = useLoad(useCallback(() => me === owner ? Promise.resolve(profile) : community.profile(owner), [owner, me, profile]), revision);
+  const sections = ['Lists', 'Likes', 'Reviews', 'Notes'] as const;
+  type Section = typeof sections[number];
+  const [section, setSection] = useState<Section>('Lists');
+  const [visitedSections, setVisitedSections] = useState<Section[]>(['Lists']);
+  const pageActive = useContext(ActivePageContext) !== false;
+  const ownProfile = me === owner ? profile : undefined;
+  const reader = useLoad(useCallback(() => ownProfile === undefined ? community.profile(owner) : Promise.resolve(ownProfile), [owner, ownProfile]), revision);
   const lists = useCallback((page: number) => community.lists(owner, page), [owner]);
   const reviews = useCallback((page: number) => community.reviews('user_id', owner, page), [owner]);
   const likes = useCallback((page: number) => community.likedBooks(owner, page), [owner]);
@@ -426,15 +468,18 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
   if (reader.value === undefined) return <Wait {...reader} />;
   if (!reader.value) return me === owner ? <>{shelf && <PersonalReading shelf={shelf} />}<Label>Open Settings → Profile to create your reader profile.</Label></> : <Label>This profile is unavailable.</Label>;
   const shared = reader.value.share_readlist;
+  const centered = me !== owner;
   return <>
-    <View style={styles.identity}>
-      {reader.value.avatar ? <Image source={{ uri: reader.value.avatar }} style={styles.avatar} accessibilityLabel="Profile picture" />
-        : <View style={[styles.monogram, { backgroundColor: p.profileBanner }]}>
-          <Text maxFontSizeMultiplier={1.3} style={[type.headlineMd, { color: p.onProfileBanner }]}>{reader.value.handle[0].toUpperCase()}</Text>
+    <View style={centered ? styles.publicIdentity : styles.identity}>
+      {reader.value.avatar ? <Image source={{ uri: reader.value.avatar }} style={centered ? styles.publicAvatar : styles.avatar} accessibilityLabel="Profile picture" />
+        : <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          style={[styles.monogram, centered && styles.publicAvatar, { backgroundColor: p.profileBanner }]}>
+          <Text maxFontSizeMultiplier={1.3} style={[centered ? type.headlineLg : type.headlineMd, { color: p.onProfileBanner }]}>{reader.value.handle[0].toUpperCase()}</Text>
         </View>}
-      <View style={styles.profileCopy}>
-        <Text accessibilityRole="header" style={[type.headlineMd, { color: p.onSurface }]}>@{reader.value.handle}</Text>
-        <ProfileConnections owner={owner} />
+      <View style={centered ? styles.centeredConnections : styles.profileCopy}>
+        <Text accessibilityRole="header" style={[centered ? type.headlineLg : type.headlineMd,
+          { color: p.onSurface, textAlign: centered ? 'center' : 'left' }]}>@{reader.value.handle}</Text>
+        <ProfileConnections owner={owner} centered={centered} />
       </View>
     </View>
     {shelf && <>
@@ -443,30 +488,40 @@ function Profile({ owner, shelf }: { owner: string; shelf?: PersonalShelf }) {
     </>}
     {!shelf && <PublicReading owner={owner} />}
     <View style={[styles.profileTabs, { borderColor: p.border }]}>
-      {(['Lists', 'Likes', 'Reviews', 'Notes'] as const).map(label =>
+      {sections.map(label =>
         <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: section === label }}
-          disabled={busy} onPress={() => setSection(label)}
+          disabled={busy} onPress={() => {
+            setSection(label);
+            setVisitedSections(previous => previous.includes(label) ? previous : [...previous, label]);
+          }}
           style={[styles.profileTab, { borderBottomColor: section === label ? p.primary : 'transparent' }]}>
           <Text style={[type.labelLg, { color: section === label ? p.onSurface : p.muted }]}>{label}</Text>
         </Pressable>)}
     </View>
-    {section === 'Lists' && <View style={styles.group}>
-      {(me === owner || shared) && <ProfileLink row label={me === owner ? 'My readlist' : 'View readlist'}
-        onPress={() => open({ screen: 'readlist', owner, handle: reader.value?.handle })} />}
-      <Pages load={lists} empty="No lists yet." item={list => <ProfileLink key={list.id} row label={list.name}
-        subtitle={me === owner ? list.is_public ? 'Public' : 'Private' : undefined}
-        onPress={() => open({ screen: 'list', list })} />} />
-      {me === owner && <ProfileLink label={creating ? 'Cancel new list' : '+ New list'} onPress={() => setCreating(!creating)} />}
-      {creating && <ListEditor done={() => setCreating(false)} />}
-    </View>}
-    {section === 'Notes' && <Pages load={notes} empty="No notes shared in lists yet." item={note =>
-      <View key={JSON.stringify([note.list_id, note.entry_id])} style={[styles.card, { backgroundColor: p.surfaceLow }]}>
-        <Label heading>{note.book_title}</Label><Label>{note.body}</Label><Button label={note.reader_lists.name} onPress={() =>
-          open({ screen: 'list', list: { ...note.reader_lists, reader_profiles: { handle: reader.value!.handle }, reader_list_books: [] } })} />
-      </View>} />}
-    {section === 'Likes' && <Pages grid load={likes} empty="No liked books yet." item={book => <ShelfBook key={book.book_key} book={book}
-      remove={me === owner ? () => run(() => community.unlike(me, book.book_key)) : undefined} removeLabel="Unlike book" />} />}
-    {section === 'Reviews' && <Pages load={reviews} empty="No reviews yet." item={r => <ReviewCard key={r.book_key} review={r} />} />}
+    {visitedSections.map(label => {
+      const selected = section === label;
+      return <ActivePageContext.Provider key={label} value={pageActive && selected}>
+        <View style={selected ? undefined : { display: 'none' }}>
+          {label === 'Lists' && <View style={styles.group}>
+            {(me === owner || shared) && <ProfileLink row label={me === owner ? 'My readlist' : 'View readlist'}
+              onPress={() => open({ screen: 'readlist', owner, handle: reader.value?.handle })} />}
+            <Pages load={lists} empty="No lists yet." item={list => <ProfileLink key={list.id} row label={list.name}
+              subtitle={me === owner ? list.is_public ? 'Public' : 'Private' : undefined}
+              onPress={() => open({ screen: 'list', list })} />} />
+            {me === owner && <ProfileLink label={creating ? 'Cancel new list' : '+ New list'} onPress={() => setCreating(!creating)} />}
+            {creating && <ListEditor done={() => setCreating(false)} />}
+          </View>}
+          {label === 'Notes' && <Pages load={notes} empty="No notes shared in lists yet." item={note =>
+            <View key={JSON.stringify([note.list_id, note.entry_id])} style={[styles.card, { backgroundColor: p.surfaceLow }]}>
+              <Label heading>{note.book_title}</Label><Label>{note.body}</Label><Button label={note.reader_lists.name} onPress={() =>
+                open({ screen: 'list', list: { ...note.reader_lists, reader_profiles: { handle: reader.value!.handle }, reader_list_books: [] } })} />
+            </View>} />}
+          {label === 'Likes' && <Pages grid load={likes} empty="No liked books yet." item={book => <ShelfBook key={book.book_key} book={book}
+            remove={me === owner ? () => run(() => community.unlike(me, book.book_key)) : undefined} removeLabel="Unlike book" />} />}
+          {label === 'Reviews' && <Pages load={reviews} empty="No reviews yet." item={r => <ReviewCard key={r.book_key} review={r} />} />}
+        </View>
+      </ActivePageContext.Provider>;
+    })}
     {shelf && <PersonalReading shelf={shelf} part="shortcuts" />}
   </>;
 }
@@ -477,7 +532,7 @@ function ShelfBook({ book, remove, removeLabel }: { book: SharedBook; remove?: (
   const wideText = fontScale > 1.6;
   return <View style={{ width: wideText ? '100%' : width < 360 || fontScale > 1.2 ? '48.5%' : '31.3%', gap: 4 }}>
     <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel={book.title + ', ' + book.author}
-      onPress={() => open({ screen: 'book', book })} style={{ gap: 5 }}>
+      onPress={() => open({ screen: 'book-details', book })} style={{ gap: 5 }}>
       <Jacket book={book} />
       <Text numberOfLines={wideText ? undefined : 2} style={[type.headlineSm, { fontSize: 17, lineHeight: 21, color: p.onSurface }]}>{book.title}</Text>
       {!!book.author && <Text numberOfLines={wideText ? undefined : 2} style={[type.bodySm, { color: p.muted }]}>{book.author}</Text>}
@@ -486,6 +541,14 @@ function ShelfBook({ book, remove, removeLabel }: { book: SharedBook; remove?: (
       style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[type.labelMd, { color: p.primary }]}>{removeLabel ?? 'Remove'}</Text></Pressable>}
   </View>;
 }
+function SharedBookPage({ book, onOpenLibrary }: { book: SharedBook; onOpenLibrary?: (id: string) => void }) {
+  const { library, open } = useActions();
+  const local = library?.find(item => sharedBook(item).book_key === book.book_key);
+  return <CommunityBookDetails book={book} local={local}
+    onOpenLibrary={local && onOpenLibrary ? () => onOpenLibrary(local.id) : undefined}
+    onReviews={() => open({ screen: 'book', book })} />;
+}
+
 function Readlist({ owner }: { owner: string }) {
   const books = useCallback((p: number) => community.readlist(owner, p), [owner]);
   return <Pages grid load={books} empty="No books to show. Tap the rating count on a book to save it here." item={b => <ShelfBook key={b.book_key} book={b} />} />;
@@ -610,10 +673,10 @@ function BookPage({ book }: { book: SharedBook }) {
   </>;
 }
 
-type EntryProps = { library?: Book[]; userId?: string; signIn(): Promise<void> };
+type EntryProps = { library?: Book[]; openLibraryBook?: (id: string) => void; userId?: string; signIn(): Promise<void> };
 
-export function CommunityHome({ library, userId, signIn, close }: EntryProps & { close(): void }) {
-  return <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={close} />;
+export function CommunityHome({ library, userId, signIn, close, openLibraryBook }: EntryProps & { close(): void }) {
+  return <CommunitySheet library={library} userId={userId} initial={{ screen: 'home' }} signIn={signIn} close={close} openLibraryBook={openLibraryBook} />;
 }
 
 export function NotebookListEntry({ entry, userId, signIn, library }: EntryProps & { entry: HighlightEntry }) {
@@ -676,9 +739,9 @@ export function BookRatingEntry({ source, resolveBook, library, userId, signIn }
   </Pressable>{book.value && open && <CommunitySheet library={library} jacket={source} userId={userId}
     initial={{ screen: 'book', book: book.value }} signIn={signIn} close={() => { setOpen(false); refresh(n => n + 1); }} />}</>;
 }
-export function ReaderProfilePage({ library, userId, shelf, signIn, close }: EntryProps & { shelf: PersonalShelf; close(): void }) {
+export function ReaderProfilePage({ library, userId, shelf, signIn, close, openLibraryBook }: EntryProps & { shelf: PersonalShelf; close(): void }) {
   return <CommunitySheet initial={{ screen: 'profile', owner: userId ?? '', handle: '' }} library={library}
-    userId={userId} signIn={signIn} close={close} shelf={shelf} />;
+    userId={userId} signIn={signIn} close={close} shelf={shelf} openLibraryBook={openLibraryBook} />;
 }
 
 export function ReaderProfileSettings({ userId, signIn, currentReading, close }: EntryProps & {
@@ -688,7 +751,7 @@ export function ReaderProfileSettings({ userId, signIn, currentReading, close }:
     signIn={signIn} currentReading={currentReading} close={close} />;
 }
 
-function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf, currentReading }: { shelf?: PersonalShelf; currentReading?: CurrentReading; library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
+function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf, currentReading, openLibraryBook }: { openLibraryBook?: (id: string) => void; shelf?: PersonalShelf; currentReading?: CurrentReading; library?: Book[]; jacket?: CommunityJacket; userId?: string; initial: Route; signIn(): Promise<void>; close(): void }) {
   const palette = useAppTheme();
   const jackets = useMemo(() => {
     const map = new Map<string, CommunityJacket>();
@@ -711,8 +774,8 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
     catch (e) { if (mounted.current) setFeedback(reason(e)); }
     finally { pending.current = false; if (mounted.current) setBusy(false); }
   };
-  const open = (r: Route) => { setFeedback(''); setStack(s => [...s, r]); };
-  const back = () => { setFeedback(''); if (stack.length === 1) close(); else setStack(s => s.slice(0, -1)); };
+  const open = (r: Route) => { Keyboard.dismiss(); setFeedback(''); setStack(s => [...s, r]); };
+  const back = () => { Keyboard.dismiss(); setFeedback(''); if (stack.length === 1) close(); else setStack(s => s.slice(0, -1)); };
   useEffect(() => {
     if (!shelf) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (!pending.current) back(); return true; });
@@ -721,7 +784,7 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
   const fullPage = initial.screen === 'home';
   const rootProfile = !!shelf && stack.length === 1;
   const route = stack[stack.length - 1];
-  const title = route.screen === 'thread' ? route.list.name : route.screen === 'connections' ? (route.kind === 'followers' ? 'Followers' : 'Following') : route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'list' ? 'Reading list' : route.screen === 'profile' ? 'Reader profile'
+  const title = route.screen === 'thread' ? route.list.name : route.screen === 'connections' ? (route.kind === 'followers' ? 'Followers' : 'Following') : route.screen === 'publish' ? 'Add to list' : route.screen === 'book' ? 'Book reviews' : route.screen === 'book-details' ? 'Book details' : route.screen === 'list' ? 'Reading list' : route.screen === 'profile' ? 'Reader profile'
     : route.screen === 'readlist' ? route.owner === userId ? 'My readlist' : '@' + route.handle + '’s readlist' : 'Community';
   const actions = { library, me: userId ?? '', profile: profile.value ?? null, run, open, back, revision, busy };
   if (route.screen === 'profile-settings') return (
@@ -742,35 +805,47 @@ function CommunitySheet({ userId, initial, library, jacket, signIn, close, shelf
       </View>
     </ActionsContext.Provider>
   );
+  const requestBack = () => { if (!pending.current) back(); };
+  const publicProfile = route.screen === 'profile' && route.owner !== userId;
   const content = <JacketContext.Provider value={jackets}><ActionsContext.Provider value={actions}>
       {!rootProfile && <View style={{ paddingHorizontal: 16, paddingVertical: 8, flexDirection: fullPage ? 'row-reverse' : 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.border }}>
-        <View style={{ flex: 1 }}><Label heading>{title}</Label></View><Pressable accessibilityRole="button" accessibilityLabel={fullPage || stack.length > 1 ? 'Back' : 'Close'} onPress={back}
+        <View style={{ flex: 1 }}>{!publicProfile && <Label heading>{title}</Label>}</View><Pressable accessibilityRole="button" accessibilityLabel={fullPage || stack.length > 1 ? 'Back' : 'Close'} onPress={requestBack}
           disabled={busy} style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
           <Icon name={fullPage || stack.length > 1 ? 'arrow_back' : 'close'} color={palette.muted} size={22} />
         </Pressable>
       </View>}
-      <ScrollView key={stack.length} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: shelf ? 20 : 16, paddingTop: rootProfile ? 8 : 16, paddingBottom: shelf?.bottomSpace ?? 16, gap: rootProfile ? 26 : 16 }}>
-        {!!feedback && <Text accessibilityLiveRegion="polite" style={[type.labelLg, { color: palette.primary }]}>{feedback}</Text>}
-        {rootProfile && shelf && userId && profile.value === undefined && <PersonalReading shelf={shelf} />}
-        {rootProfile && shelf && !userId ? <>
-          <ProfileBanner onSignIn={() => run(signIn)} busy={busy} />
-          <PersonalReading shelf={shelf} />
-        </>
-          : !userId && route.screen === 'publish' ? <Button label="Sign in to share a passage" onPress={() => run(signIn)} />
-          : !userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
-          : profile.value === undefined ? <Wait {...profile} />
-          : route.screen === 'publish' ? <PublishPassage entry={route.entry} />
-          : route.screen === 'home' ? <Home />
-          : route.screen === 'connections' ? <Connections owner={route.owner} kind={route.kind} />
-          : route.screen === 'profile' ? <Profile key={route.owner} owner={route.owner} shelf={rootProfile ? shelf : undefined} />
-          : route.screen === 'readlist' ? <Readlist owner={route.owner} />
-          : route.screen === 'thread' ? <CommentThread list={route.list} parent={route.parent} />
-          : route.screen === 'list' ? <ListDetail list={route.list} />
-          : <BookPage book={route.book} />}
-      </ScrollView>
+      <View style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
+        {stack.map((route, index) => {
+          const active = index === stack.length - 1;
+          const rootProfile = !!shelf && index === 0;
+          return <ActivePageContext.Provider key={index} value={active}>
+            <ScrollView pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active}
+              importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+              style={active ? undefined : [StyleSheet.absoluteFill, { opacity: 0 }]} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: shelf ? 20 : 16, paddingTop: rootProfile ? 8 : 16, paddingBottom: shelf?.bottomSpace ?? 16, gap: rootProfile ? 26 : 16 }}>
+              {active && !!feedback && <Text accessibilityLiveRegion="polite" style={[type.labelLg, { color: palette.primary }]}>{feedback}</Text>}
+              {rootProfile && shelf && userId && profile.value === undefined && <PersonalReading shelf={shelf} />}
+              {rootProfile && shelf && !userId ? <>
+                <ProfileBanner onSignIn={() => run(signIn)} busy={busy} />
+                <PersonalReading shelf={shelf} />
+              </>
+                : route.screen === 'book-details' ? <SharedBookPage book={route.book} onOpenLibrary={openLibraryBook} />
+                : !userId && route.screen === 'publish' ? <Button label="Sign in to share a passage" onPress={() => run(signIn)} />
+                : !userId ? <GuestReviews book={route.screen === 'book' ? route.book : undefined} open={open} onSignIn={() => run(signIn)} />
+                : profile.value === undefined ? <Wait {...profile} />
+                : route.screen === 'publish' ? <PublishPassage entry={route.entry} />
+                : route.screen === 'home' ? <Home />
+                : route.screen === 'connections' ? <Connections owner={route.owner} kind={route.kind} />
+                : route.screen === 'profile' ? <Profile key={route.owner} owner={route.owner} shelf={rootProfile ? shelf : undefined} />
+                : route.screen === 'readlist' ? <Readlist owner={route.owner} />
+                : route.screen === 'thread' ? <CommentThread list={route.list} parent={route.parent} />
+                : route.screen === 'list' ? <ListDetail list={route.list} />
+                : route.screen === 'book' ? <BookPage book={route.book} /> : null}
+            </ScrollView>
+          </ActivePageContext.Provider>;
+        })}
+      </View>
     </ActionsContext.Provider></JacketContext.Provider>;
   if (shelf) return content;
-  const requestBack = () => { if (!pending.current) back(); };
   if (fullPage) return (
     <Modal visible presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={requestBack}>
       <SafeAreaProvider style={{ flex: 1, backgroundColor: palette.background }}>
