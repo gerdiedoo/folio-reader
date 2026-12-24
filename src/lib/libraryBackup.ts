@@ -71,7 +71,7 @@ export function restoreLibraryProgress(book: Book, entry: LibraryBackupEntry, pa
 
 export function backupProgressNotice(result: BackupProgressResult): string {
   if (result.restored) return `Restored the saved passage in “${result.book.title}”.`;
-  if (result.reason === 'different-edition') return 'This edition differs from your backup. Reading starts at the beginning; import the original EPUB to recover its saved passage.';
+  if (result.reason === 'different-edition') return 'This edition differs from your backup. Reading starts at the beginning; import the original file to recover its saved passage.';
   if (result.reason === 'missing-passage') return 'The saved passage could not be found in this copy. Reading starts at the beginning; your backup is unchanged.';
   return 'This older backup has no exact saved passage. Reading starts at the beginning; your backup is unchanged.';
 }
@@ -89,4 +89,14 @@ export function matchingLibraryBackupEntry(book: Book, entries: readonly Library
   // Updated reading copies can share EPUB bytes with different saved locations.
   // Never select an arbitrary copy's position when the match is ambiguous.
   return exact.length === 1 ? exact[0] : exact.length > 1 ? undefined : editions.length === 1 ? editions[0] : undefined;
+}
+
+/** A best-effort account lookup must never hold an already parsed local file indefinitely. */
+export async function importBackupWithin(lookup: Promise<LibraryBackupEntry[] | null>, timeoutMs = 2000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error('Backup lookup timed out')), timeoutMs);
+  });
+  try { return await Promise.race([lookup, deadline]); }
+  finally { clearTimeout(timer); }
 }

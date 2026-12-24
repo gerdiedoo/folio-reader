@@ -116,6 +116,8 @@ export interface LexiconEntry {
 }
 
 export interface ReadingGoal {
+  counterDay?: string;
+  lastReadDay?: string;
   minutesReadToday: number;
   dailyTargetMinutes: number;
   streakDays: number;

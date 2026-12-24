@@ -1,11 +1,13 @@
 import type { Book, CoverTint } from '../types';
 
 export type CoverStyle = 'image' | 'typographic';
+export interface EmbeddedCover { bytes: Uint8Array; ext: string }
 export interface BookCoverDraft {
   metadata?: Pick<Book, 'title' | 'author'>;
   style: CoverStyle;
+  followDefault?: boolean;
   tint: CoverTint;
-  image: { kind: 'keep' } | { kind: 'url'; url: string } | { kind: 'photo'; uri: string };
+  image: { kind: 'keep' } | { kind: 'url'; url: string } | { kind: 'photo'; uri: string } | { kind: 'embedded'; art: EmbeddedCover };
 }
 export interface CoverSaveResult { saved: boolean; message: string }
 export class CoverSaveError extends Error {}
@@ -37,7 +39,7 @@ export function coverImageUrl(value: string): string {
 type CoverPatch = Pick<Book, 'coverStyle' | 'coverUrl' | 'coverTint'> & Partial<Pick<Book, 'title' | 'author' | 'coverAlt'>>;
 interface CoverStorage {
   getBooks(): Book[];
-  persistPhoto(uri: string, bookId: string): string | Promise<string>;
+  persistPhoto(uri: string | EmbeddedCover, bookId: string): string | Promise<string>;
   removeCustomCover(bookId: string, uri: string): boolean;
   saveBooks?(books: Book[]): Promise<void>;
   savePatch?(bookId: string, patch: CoverPatch): Promise<void>;
@@ -56,11 +58,11 @@ export async function saveBookCover(bookId: string, draft: BookCoverDraft, stora
     if (!['image', 'typographic'].includes(draft.style)) throw new CoverSaveError('Choose a supported cover style.');
     let uri = original.coverUrl;
     if (draft.style === 'image' && draft.image.kind === 'url') uri = coverImageUrl(draft.image.url);
-    if (draft.style === 'image' && draft.image.kind === 'photo') {
-      created = await storage.persistPhoto(draft.image.uri, bookId);
+    if (draft.style === 'image' && (draft.image.kind === 'photo' || draft.image.kind === 'embedded')) {
+      created = await storage.persistPhoto(draft.image.kind === 'photo' ? draft.image.uri : draft.image.art, bookId);
       uri = created;
     }
-    patch = { ...metadata, ...(metadata ? { coverAlt: `Cover of ${metadata.title}` } : {}), coverStyle: draft.style, coverUrl: uri, coverTint: normalizeCoverTint(draft.tint) };
+    patch = { ...metadata, ...(metadata ? { coverAlt: `Cover of ${metadata.title}` } : {}), coverStyle: draft.followDefault ? undefined : draft.style, coverUrl: uri, coverTint: normalizeCoverTint(draft.tint) };
     const next = storage.getBooks().map(book => book.id === bookId ? { ...book, ...patch } : book);
     if (!next.some(book => book.id === bookId)) throw new CoverSaveError('This book is no longer available in this Library.');
     if (storage.savePatch) await storage.savePatch(bookId, patch);

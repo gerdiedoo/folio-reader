@@ -141,7 +141,7 @@ test('the app SQL copy matches the reviewed canonical migration', () => {
   assert.equal(SUPABASE_SQL_SCHEMA, fs.readFileSync(path.resolve(__dirname, '../supabase/schema.sql'), 'utf8'));
 });
 
-function sessionHarness() {
+function sessionHarness(readDevice) {
   let finish, event;
   const initial = new Promise(resolve => { finish = resolve; });
   const state = { sessions: [], errors: 0, unsubscribed: false };
@@ -149,7 +149,7 @@ function sessionHarness() {
     onAuthStateChange(callback) { event = callback; return { data: { subscription: { unsubscribe() { state.unsubscribed = true; } } } }; },
     getSession() { return initial; },
   };
-  const stop = watchAccountSession(auth, session => state.sessions.push(session?.user.id ?? 'guest'), () => state.errors++);
+  const stop = watchAccountSession(auth, session => state.sessions.push(session?.user.id ?? 'guest'), () => state.errors++, readDevice);
   return { state, stop, event: (kind, id) => event(kind, id ? { user: { id } } : null), finish };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -219,4 +219,31 @@ test('account book-list backup round trips an edition checkpoint while dropping 
  const writesBefore = c.state.queries.length;
  await assert.rejects(repo.saveLibraryBackup(A, c.state.data.books), /read safely/);
  assert.equal(c.state.queries.length, writesBefore);
+});
+
+test('offline startup selects the persisted space while refresh hangs and survives a null initial event', async () => {
+  const { deviceIdentity } = load('accountSession');
+  const identity = deviceIdentity(JSON.stringify({ user: { id: A }, expires_at: 1, access_token: 'expired', refresh_token: 'saved' }));
+  assert.equal(identity.user.id, A);
+  assert.equal(identity.access_token, undefined);
+  const h = sessionHarness(async () => identity);
+  await tick(); assert.deepEqual(h.state.sessions, [A]);
+  h.event('INITIAL_SESSION'); await tick();
+  assert.equal(h.state.sessions.at(-1), A);
+  h.event('SIGNED_OUT'); await tick(); assert.equal(h.state.sessions.at(-1), 'guest');
+  h.stop();
+  const guest = sessionHarness(async () => deviceIdentity(null)); await tick();
+  assert.deepEqual(guest.state.sessions, ['guest']); guest.stop();
+});
+
+test('offline fallback ignores stale device reads and fails closed for corrupt data', async () => {
+  for (const id of [B, null]) {
+    let resolve;
+    const h = sessionHarness(() => new Promise(done => { resolve = done; }));
+    h.event(id ? 'SIGNED_IN' : 'SIGNED_OUT', id);
+    resolve({ user: { id: A } }); await tick();
+    assert.deepEqual(h.state.sessions, [id || 'guest']); h.stop();
+  }
+  const broken = sessionHarness(async () => load('accountSession').deviceIdentity('{"user":{"id":"guest"}}'));
+  await tick(); assert.equal(broken.state.errors, 1); assert.deepEqual(broken.state.sessions, []); broken.stop();
 });

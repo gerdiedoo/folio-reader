@@ -39,6 +39,12 @@ function device({ fixedClock = false } = {}) {
       files.set(this.uri, control.failAt === 'write' ? 'partial' : data);
       if (control.failAt === 'write') throw Error('Disk full');
     }
+    rename(name) {
+      const next = this.uri.slice(0, this.uri.lastIndexOf('/') + 1) + name;
+      if (!this.exists || files.has(next)) throw Error('Invalid move');
+      files.set(next, files.get(this.uri)); files.delete(this.uri); this.uri = next;
+    }
+    copySync(destination) { files.set(destination.uri, files.get(this.uri)); }
     async copy(destination) {
       await control.copyGate?.promise;
       files.set(destination.uri, control.failAt === 'copy' ? 'partial' : files.get(this.uri));
@@ -366,4 +372,24 @@ test('SDK 57 copy completion is awaited before EPUB verification or cover public
  const photoCopy=d.store.persistCoverImage('file:///picked/photo.jpg','waiting').then(uri=>{photoDone=true;return uri;});
  await new Promise(done=>setImmediate(done));assert.equal(bookDone,false);assert.equal(photoDone,false);assert.equal(d.files.has('file:///docs/folio/books/waiting.epub'),false);
  copyGate.resolve();assert.equal(await bookCopy,'file:///docs/folio/books/waiting.epub');assert.equal(d.files.get(await photoCopy),'Complete photo');
+});
+
+test('repair swaps only validated page text and rolls back on a failed library update', async () => {
+  const d = device(), store = d.store.createLocalStore();
+  const original = 'file:///docs/folio/books/new.epub', cache = store.getBookPagesLocation('new');
+  d.files.set(cache, 'damaged'); d.files.set('file:///chosen', 'matching edition');
+  await assert.rejects(store.repairPages('new', pages, 'file:///chosen', async () => { throw Error('write failed'); }), /write failed/);
+  assert.equal(d.files.get(cache), 'damaged'); assert.equal(d.files.has(original), false);
+  await store.repairPages('new', pages, 'file:///chosen', async uri => assert.equal(uri, original));
+  assert.deepEqual(JSON.parse(d.files.get(cache)), pages);
+  assert.equal(d.files.get(original), 'matching edition');
+  assert.equal(d.files.get('file:///chosen'), 'matching edition');
+  assert.equal(d.files.size, 3);
+});
+
+test('removing a book after cover replacement also removes its embedded thumbnail only', () => {
+  const d = device(), cover = 'file:///docs/folio/covers/';
+  d.files.set(cover+'new.jpg','old'); d.files.set(cover+'new2.jpg','other');
+  assert.equal(d.store.removeBookFiles('new','https://example.com/image'), true);
+  assert.equal(d.files.has(cover+'new.jpg'),false); assert.equal(d.files.get(cover+'new2.jpg'),'other');
 });

@@ -1,3 +1,4 @@
+import { epubLanguageLabel } from '../lib/epubLanguage';
 import { catalogCommunityKey } from '../lib/communityBooks';
 import { BROWSE_LANGUAGES, languageLabel, languageMatches } from '../lib/browseFilters';
 import { ALL_EPUB_SOURCES, sourceEnabled, type EpubSourceControls } from '../lib/epubSourcePreferences';
@@ -337,7 +338,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
     setPage(1);
     setHasMore(false);
     if (checkedOnly) {
-      void checkedBooks(storage, Date.now(), sources.enabled).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => language === 'any' || book.epubEditions?.some(edition => languageMatches(edition, language))).filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('EPUBs checked in the last 24 hours on this device. Availability is rechecked in details.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
+      void checkedBooks(storage, Date.now(), sources.enabled).then(books => { if (!ctrl.signal.aborted) { const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean); const matches = books.filter(book => language === 'any' || book.epubEditions?.some(edition => languageMatches(edition, language))).filter(book => terms.every(term => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term)) && (!effectiveTopic || (book.subjects ?? []).join(' ').toLocaleLowerCase().includes(effectiveTopic.toLocaleLowerCase()))); setItems(sortBy === 'releaseDate' ? matches.sort((a,b) => (b.publicationYear ?? 0) - (a.publicationYear ?? 0)) : matches.reverse()); setTotal(matches.length); setHasMore(false); setLoading(false); setNotice('Checked in the last 24 hours. Open details to confirm availability. Find offline copies under Library → Downloaded.'); setNoticeKind('info'); } }).catch(() => { if (!ctrl.signal.aborted) { setLoading(false); setError('Checked editions could not be loaded.'); } });
       return () => ctrl.abort();
     }
     if (source === 'google' && (sourceKeyLoading || !sourceGoogleKey)) {
@@ -734,6 +735,11 @@ export const BrowseBooksScreen: React.FC<Props> = ({
             </Pressable>
           )}
           {downloadErrors[detailBook.id] && <Text accessibilityRole="alert" style={styles.rowError}>{downloadErrors[detailBook.id]}</Text>}
+          {!!detailBook.languages?.length && <View style={styles.detailsSection}>
+            <Text style={styles.detailsSectionTitle}>Language</Text><Text selectable style={styles.subtitle}>{detailBook.languages.map(epubLanguageLabel).join(', ')}</Text>
+          </View>}
+          {detailBook.catalogKind === 'work' && <EpubSources preferredLanguage={language} sourceSettings={sourceSettings} storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
+            disabled={!downloads && !!active} activeId={active?.id} errors={downloadErrors} />}
           <View style={styles.detailsSection}>
             <Text accessibilityRole="header" style={styles.detailsSectionTitle}>About this book</Text>
             <BookDescription value={detailBook.description} emptyText={detail?.loading !== false ? 'Loading description…' : detail.error ? 'Description could not be loaded.' : detailBook.catalogKind === 'work' ? 'No description is available for this book.' : 'This source has not provided a description for this edition.'} />
@@ -745,12 +751,7 @@ export const BrowseBooksScreen: React.FC<Props> = ({
               </Pressable>
             </View>}
           </View>
-          {detailBook.catalogKind === 'work' && <EpubSources preferredLanguage={language} sourceSettings={sourceSettings} storage={storage} book={detailBook} googleKey={googleKey} keyLoading={keyLoading} onSetupGoogle={() => setKeySetupOpen(true)} onGet={handleGet}
-            disabled={!downloads && !!active} activeId={active?.id} errors={downloadErrors} />}
           <ExternalBookSearch key={detailBook.id} book={detailBook} storage={storage} />
-          {!!detailBook.languages?.length && <View style={styles.detailsSection}>
-            <Text style={styles.detailsSectionTitle}>Language</Text><Text selectable style={styles.subtitle}>{detailBook.languages.join(', ')}</Text>
-          </View>}
           {!!detailBook.subjects.length && <View style={styles.detailsSection}>
             <Text style={styles.detailsSectionTitle}>Subjects</Text><Text selectable style={styles.subtitle}>{detailBook.subjects.join(' · ')}</Text>
           </View>}

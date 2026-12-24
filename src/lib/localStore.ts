@@ -3,7 +3,7 @@ import { createChunkedJsonStorage } from './jsonChunks';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Book, BookContentPage } from '../types';
-import { CoverSaveError } from './bookCover';
+import { CoverSaveError, type EmbeddedCover } from './bookCover';
 import { ImportStorageError, ImportCollisionError } from './bookImport';
 import { validatedBookPages } from './bookPages';
 
@@ -80,6 +80,46 @@ export function createLocalStore(scope?: string) {
     }
   }
 
+  function savedOriginal(bookId: string) {
+    const file = new File(ROOT, 'books', `${fileKey(bookId)}.epub`);
+    return file.exists && file.size ? file.uri : undefined;
+  }
+
+  /** Stage on the same volume and read back before swapping. File.rename
+   * changes the handle's URI, so keep a separate handle for each final path. */
+  async function repairPages(id: string, pages: BookContentPage[], source: string, commit: (uri: string) => Promise<void>) {
+    const dir = ensureDir('pages'), name = fileKey(id) + '.json';
+    const pending = new File(dir, name + '.repair-' + randomUUID());
+    const old = new File(dir, name + '.previous');
+    const target = () => new File(dir, name);
+    const original = new File(ensureDir('books'), id + '.epub');
+    const json = JSON.stringify(validatedBookPages(pages));
+    let installed = false, moved = false, added = false;
+    try {
+      pending.create(); pending.write(json);
+      if (await pending.text() !== json) throw Error('The repaired text could not be verified.');
+      if (!original.exists) {
+        const incoming = new File(source);
+        incoming.copySync(original);
+        added = true;
+        if (!original.size || original.size !== incoming.size) throw Error('The original could not be copied.');
+      }
+      if (target().exists) {
+        if (old.exists) old.delete();
+        target().rename(name + '.previous'); moved = true;
+      }
+      pending.rename(name); installed = true;
+      await commit(original.uri);
+    } catch (error) {
+      if (installed && target().exists) target().delete();
+      if (moved && old.exists) old.rename(name);
+      if (added && original.exists) original.delete();
+      if (!installed && pending.exists) pending.delete();
+      throw error;
+    }
+    try { if (old.exists) old.delete(); } catch { /* Clean up at removal. */ }
+  }
+
   function getBookPagesLocation(bookId: string): string {
     return new File(ROOT, 'pages', `${fileKey(bookId)}.json`).uri;
   }
@@ -121,6 +161,12 @@ export function createLocalStore(scope?: string) {
     };
     // Try every file even if an earlier deletion fails. Never delete the source EPUB.
     remove(() => new File(ROOT, 'pages', `${fileKey(bookId)}.json`));
+    remove(() => new File(ROOT, 'pages', `${fileKey(bookId)}.json.previous`));
+    // The currently displayed image may have replaced the embedded cover.
+    for (const ext of ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif']) {
+      const stored = new File(ROOT, 'covers', `${bookId}.${ext}`);
+      if (stored.uri !== coverUrl) remove(() => stored);
+    }
     remove(() => new File(ROOT, 'books', `${fileKey(bookId)}.epub`));
     try {
       const coverDirectoryUri = new Directory(ROOT, 'covers').uri.replace(/\/?$/, '/');
@@ -145,6 +191,11 @@ export function createLocalStore(scope?: string) {
   function listAvailableBookIds(): string[] {
     const dir = new Directory(ROOT, 'pages');
     if (!dir.exists) return [];
+    for (const entry of dir.list()) {
+      if (!(entry instanceof File) || !/^[a-zA-Z0-9_-]{1,200}\.json\.previous$/.test(entry.name)) continue;
+      const name = entry.name.slice(0, -9);
+      if (!new File(dir, name).exists) entry.rename(name);
+    }
     return dir.list().filter(entry => entry instanceof File && /^[a-zA-Z0-9_-]{1,200}\.json$/.test(entry.name)).map(entry => entry.name.slice(0, -5));
   }
 
@@ -169,20 +220,21 @@ export function createLocalStore(scope?: string) {
   }
 
   /** Return a durable photo copy or throw; never substitute an ephemeral picker URI. */
-  async function persistCoverImage(sourceUri: string, bookId: string): Promise<string> {
+  async function persistCoverImage(sourceUri: string | EmbeddedCover, bookId: string): Promise<string> {
     let destination: File | undefined;
     let copyStarted = false;
     try {
       const id = fileKey(bookId);
-      if (!/^(?:file|content):\/\//i.test(sourceUri)) throw new Error('Unsupported picked photo URI');
-      const suffix = sourceUri.split(/[?#]/)[0].match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase();
+      if (typeof sourceUri === 'string' && !/^(?:file|content):\/\//i.test(sourceUri)) throw new Error('Unsupported picked photo URI');
+      const suffix = typeof sourceUri !== 'string' ? sourceUri.ext : sourceUri.split(/[?#]/)[0].match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase();
       const ext = suffix && ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'avif', 'gif'].includes(suffix) ? suffix : 'jpg';
       const suffixId = Math.random().toString(36).slice(2, 10) || '0';
       const name = `custom-${id}--${Date.now()}-${suffixId}.${ext}`;
       destination = new File(coversDir(), name);
       if (destination.exists) throw new Error('Cover destination already exists');
       copyStarted = true;
-      await new File(sourceUri).copy(destination);
+      if (typeof sourceUri === 'string') await new File(sourceUri).copy(destination);
+      else { destination.create(); destination.write(sourceUri.bytes); }
       if (!destination.exists || !destination.size) throw new Error('Empty cover copy');
       return destination.uri;
     } catch {
@@ -193,7 +245,7 @@ export function createLocalStore(scope?: string) {
     }
   }
 
-  async function readBackupAsset(bookId: string, kind: 'pages' | 'epub' | 'cover', coverUrl?: string): Promise<Uint8Array | null> {
+  function backupAsset(bookId: string, kind: 'pages' | 'epub' | 'cover', coverUrl?: string) {
     const id = fileKey(bookId);
     const file = kind === 'pages' ? new File(ROOT, 'pages', `${id}.json`) : kind === 'epub' ? new File(ROOT, 'books', `${id}.epub`) : (() => {
       if (!coverUrl) return null;
@@ -201,7 +253,18 @@ export function createLocalStore(scope?: string) {
       const imported = coverUrl.startsWith(prefix) && new RegExp(`^${id}\\.(?:png|jpg|jpeg|webp|gif|avif|heic|heif)$`).test(coverUrl.slice(prefix.length));
       return imported || customCoverName(id, coverUrl) ? new File(coverUrl) : null;
     })();
-    if (!file?.exists) return null;
+    return file?.exists ? file : null;
+  }
+
+  function backupInventory(books: Book[]) {
+    return books.map(({ id, title, coverUrl }) => ({ id, title,
+      pages: backupAsset(id, 'pages')?.size || 0, original: backupAsset(id, 'epub')?.size || 0,
+      artwork: backupAsset(id, 'cover', coverUrl)?.size || 0 }));
+  }
+
+  async function readBackupAsset(bookId: string, kind: 'pages' | 'epub' | 'cover', coverUrl?: string): Promise<Uint8Array | null> {
+    const file = backupAsset(bookId, kind, coverUrl);
+    if (!file) return null;
     // Inspect before allocating an entire file in JavaScript memory.
     if (file.size > 48 * 1024 * 1024) throw new Error('A book file is too large for this safety copy. Try excluding original EPUB files.');
     return file.bytes();
@@ -231,7 +294,7 @@ export function createLocalStore(scope?: string) {
     }
   }
 
-  return { storageKey, loadJSON, loadJSONStrict, loadJSONEntryStrict, saveJSON, saveJSONStrict, coversDir, savePages, getBookPagesLocation, persistBookFile, removeBookFiles, removeCustomCover, loadPages, persistCoverImage, readBackupAsset, writeRecoveryAsset, verifyImportedBook, listAvailableBookIds };
+  return { backupInventory, repairPages, savedOriginal, storageKey, loadJSON, loadJSONStrict, loadJSONEntryStrict, saveJSON, saveJSONStrict, coversDir, savePages, getBookPagesLocation, persistBookFile, removeBookFiles, removeCustomCover, loadPages, persistCoverImage, readBackupAsset, writeRecoveryAsset, verifyImportedBook, listAvailableBookIds };
 }
 
 export type LocalStore = ReturnType<typeof createLocalStore>;

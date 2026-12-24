@@ -16,7 +16,7 @@ export function createBookPageCache(loader: (id: string) => Promise<BookContentP
       const cached = pages.get(id); if (cached) { remember(id, cached); return Promise.resolve(cached); }
       const old = pending.get(id); if (old) return old;
       const request = Promise.resolve().then(() => loader(id)).then(value => {
-        if (!value?.length) throw Error('The saved reading text is missing or damaged. Import its original EPUB to recover this book.');
+        if (!value?.length) throw Error('The saved reading text is missing or damaged. Import its original file to recover this book.');
         remember(id, value); return value;
       });
       pending.set(id, request);

@@ -108,6 +108,7 @@ function harness({ runEffects = false, reducedMotion: initialReducedMotion = tru
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '../lib/useBookDownloads': { useBookDownloads: () => undefined },
     '../lib/useIncomingEpub': { useIncomingEpub: () => null },
+    '../lib/localBook': {},
     '../AppTheme': { useAppTheme: () => palette },
     '../../AppTheme': { useAppTheme: () => palette },
     '../MotionPreferences': { useReducedMotion: () => reducedMotion },
@@ -1770,10 +1771,10 @@ test('cancel before removal dismisses confirmation and late completion cannot cl
   assert.equal(closed, false); assert.equal(f.h.stateWrites(), writes);
 });
 
-function coverEditorHarness({ onSave = async () => ({ saved: true, message: 'Saved' }), onClose = () => {}, picker = {}, book = {} } = {}) {
+function coverEditorHarness({ previewEpubCover, onSave = async () => ({ saved: true, message: 'Saved' }), onClose = () => {}, picker = {}, book = {} } = {}) {
   const h = harness({ runEffects: true, moduleMocks: {
     'expo-document-picker': {}, 'expo-image-picker': picker,
-    '../lib/epubParser': {}, './BrowseBooksScreen': { BrowseBooksScreen: 'BrowseBooksScreen' },
+    '../lib/epubParser': { previewEpubCover }, './BrowseBooksScreen': { BrowseBooksScreen: 'BrowseBooksScreen' },
     './BookCover': { BookCover: 'BookCover', CLOTH: Object.fromEntries(['parchment', 'slate', 'sage', 'terracotta'].map(tint => [tint, { bg: '#fff' }])) },
     './ui/Chip': { Chip: 'Chip' }, './ui/ProgressBar': { ProgressBar: 'ProgressBar' },
   } });
@@ -1899,7 +1900,7 @@ function libraryHarness(overrides = {}, { picker, parse } = {}) {
   const h = harness({ runEffects: true, moduleMocks: {
     'expo-document-picker': { getDocumentAsync: async () => { pickerCalls++; return picker ? picker() : { canceled: true }; } },
     '../lib/useBookDownloads': { useBookDownloads: () => undefined },
-    'expo-image-picker': {}, '../lib/epubParser': { parseEpubFile: parse },
+    'expo-image-picker': {}, '../lib/epubParser': {}, '../lib/localBook': { parseLocalBook: parse },
     'expo-haptics': { AndroidHaptics: { Long_Press: 'long-press' }, ImpactFeedbackStyle: { Light: 'light' },
       performAndroidHapticsAsync: async value => { hapticCalls.push(value); if (failFeedback) throw Error('Haptics unavailable'); }, impactAsync: async value => { hapticCalls.push(value); } },
     './BrowseBooksScreen': { BrowseBooksScreen: 'BrowseBooksScreen' },
@@ -2035,7 +2036,7 @@ test('Library search filters title/author and recovery rows; clearing results re
   f.props.searchRequest = 1; f.render(); root = f.render();
   labelled(root, 'Search Library by title or author').onChangeText('zoe'); root = f.render();
   assert.equal(libraryRows(root).length, 1); assert.match(libraryRows(root)[0].props.accessibilityLabel, /^Amber by Zoë/);
-  assert.ok(labelled(root, 'Re-import Café from a local EPUB'));
+  assert.ok(labelled(root, 'Re-import Café from a local file'));
   assert.equal(elements(root).some(node => node.props?.accessibilityLabel?.startsWith('Resume ')), false);
   labelled(root, 'Sort Library by Title').onPress();
   pressLibraryFilter(f.render(), 'Finished'); root = f.render();
@@ -2146,7 +2147,7 @@ test('Library loading and read errors do not claim an empty library or permit im
     const text = elements(root).flatMap(node => typeof node.props?.children === 'string' ? [node.props.children] : []).join(' ');
     assert.doesNotMatch(text, /Your library is empty|No books to show yet/);
     assert.match(text, libraryStatus === 'loading' ? /Loading your saved library/ : /Existing data has been kept/);
-    const action = labelled(root, 'Import EPUB'); assert.equal(action.disabled, true);
+    const action = labelled(root, 'Import file'); assert.equal(action.disabled, true);
     await action.onPress(); assert.equal(f.pickerCalls(), 0);
     assert.equal(elements(root).some(node => node.props?.accessibilityLabel?.startsWith('Resume ')), false); f.h.unmount();
   }
@@ -3186,7 +3187,7 @@ test('a confirmed local EPUB import clears hidden filters and reveals the unread
   f.h.elapse(Date.parse('2026-11-28T12:00:00Z'));
   let root = f.render(); await flushNative();
   pressLibraryFilter(root, 'Finished'); labelled(root, 'Sort Library by Title').onPress(); root = f.render();
-  const importing = labelled(root, 'Import EPUB').onPress(); await flushNative(); root = f.render();
+  const importing = labelled(root, 'Import file').onPress(); await flushNative(); root = f.render();
   assert.equal(labelled(root, 'Finished').accessibilityState.selected, true);
   assert.equal(libraryRows(root).length, 0);
   confirm(); await importing; root = f.render();
@@ -3206,7 +3207,7 @@ test('cancelled or failed local imports preserve the current library filter', as
       parse: async () => { if (failure === 'parse') throw Error('Invalid EPUB'); return { book: { id: 'new' }, pages: [] }; },
     });
     let root = f.render(); pressLibraryFilter(root, 'Reading'); root = f.render();
-    await labelled(root, 'Import EPUB').onPress(); root = f.render();
+    await labelled(root, 'Import file').onPress(); root = f.render();
     assert.equal(labelled(root, 'Reading').accessibilityState.selected, true);
     assert.equal(f.props.books.length, 4); f.h.unmount();
   }
@@ -3551,7 +3552,7 @@ test('disabled source-only book metadata is not fetched even if its cached row r
 
 test('holding a re-import card selects it with haptics without opening the picker and can remove a mixed selection',async()=>{
  const calls=[],f=libraryHarness({onRemoveBooks:async(...args)=>{calls.push(args);return {removed:true,message:'Removed'};}});
- let root=f.render();labelled(root,'Re-import Café from a local EPUB').onLongPress();root=f.render();
+ let root=f.render();labelled(root,'Re-import Café from a local file').onLongPress();root=f.render();
  assert.deepEqual(f.hapticCalls,['long-press']);assert.equal(f.pickerCalls(),0);assert.ok(labelled(root,'Remove 1 selected book'));
  selectionRows(root).find(node=>node.props.accessibilityLabel.startsWith('Amber by')).props.onPress();root=f.render();
  labelled(root,'Remove 2 selected books').onPress();root=f.render();const dialog=elements(root).find(node=>node.props?.titles);
@@ -3570,7 +3571,7 @@ test('re-import cards have a direct removal confirmation in grid and list withou
 });
 test('recovery-only selection supports accessibility actions, Select shown, search and failed-removal retry',async()=>{
  const f=libraryHarness({books:[],availableBookIds:[],recoveryBooks:[{id:'["one","author"]',title:'One',author:'Author'},{id:'["two","author"]',title:'Two',author:'Author'}],onRemoveBooks:async()=>({removed:false,message:'Try again'})});
- let root=f.render();labelled(root,'Re-import One from a local EPUB').onAccessibilityAction({nativeEvent:{actionName:'longpress'}});root=f.render();
+ let root=f.render();labelled(root,'Re-import One from a local file').onAccessibilityAction({nativeEvent:{actionName:'longpress'}});root=f.render();
  labelled(root,'Select all shown books').onPress();root=f.render();assert.ok(labelled(root,'Remove 2 selected books'));assert.ok(selectionRows(root).every(row=>!row.props.disabled));
  labelled(root,'Remove 2 selected books').onPress();root=f.render();await elements(root).find(node=>node.props?.titles).props.onRemove();root=f.render();assert.ok(labelled(root,'Remove 2 selected books'));
  elements(root).find(node=>node.props?.titles).props.onClose();f.props.searchRequest=1;f.render();root=f.render();labelled(root,'Search Library by title or author').onChangeText('Two');root=f.render();
@@ -3856,6 +3857,8 @@ test('publishing a notebook entry sends only the selected text and only after ch
   const h = harness({ runEffects: true, readContext: () => actions, moduleMocks: {
     '../lib/community': { community, PAGE_SIZE: 20 }, './BookCover': { BookCover: 'BookCover' }, 'expo-crypto': {},
   } });
+  let prompt;
+  h.native.Alert = { alert(title, message, buttons) { prompt = { title, message, buttons }; } };
   const { NotebookListEntry } = h.load('../src/components/CommunitySheet.tsx');
   const entry = savedHighlight('one', { text: 'Passage', note: 'Reflection' });
   const props = { entry, userId: 'owner', signIn: async () => {} };
@@ -3870,10 +3873,18 @@ test('publishing a notebook entry sends only the selected text and only after ch
   let root = render();
   assert.deepEqual(published, []);
   await chooseList(root);
+  assert.deepEqual(published, []);
+  assert.match(prompt.message, /Only you/);
+  assert.doesNotMatch(prompt.message, /Reflection/);
+  assert.equal(prompt.buttons[0].style, 'cancel');
+  await prompt.buttons[1].onPress();
   elements(root).find(n => n.props?.label === 'Note').props.onPress();
   root = render();
   assert.equal(published.length, 1);
   await chooseList(root);
+  assert.equal(published.length, 1);
+  assert.match(prompt.message, /Reflection/);
+  await prompt.buttons[1].onPress();
   assert.deepEqual(published, [
     { list: 'list', entry: { entry_id: 'one', kind: 'highlight', body: 'Passage', book_title: 'A book' } },
     { list: 'list', entry: { entry_id: 'one', kind: 'note', body: 'Reflection', book_title: 'A book' } },
@@ -3967,4 +3978,21 @@ test('enlarging a cover preserves its binding and closing the viewer returns to 
     assert.equal(elements(root).some(node => node.props?.enlarged), false);
   }
   h.unmount();
+});
+
+test('EPUB cover can replace a typographic thumbnail after preview and explicit save', async () => {
+  let draft;
+  const bytes = Uint8Array.of(255,216,255);
+  const f = coverEditorHarness({
+    book: { fileLocation: 'file:///original.epub', coverStyle: 'typographic' },
+    previewEpubCover: async uri => { assert.equal(uri, 'file:///original.epub'); return { uri: 'data:image/jpeg;base64,/9j/', ext: 'jpg', bytes }; },
+    onSave: async value => { draft = value; return { saved: true }; },
+  });
+  await labelled(f.root(), 'Use EPUB cover').onPress();
+  const root = f.render();
+  assert.equal(labelled(root, 'Use EPUB cover').accessibilityState.selected, true);
+  assert.equal(draft, undefined);
+  await labelled(root, 'Save book changes').onPress();
+  assert.deepEqual(draft.image, { kind: 'embedded', art: { ext: 'jpg', bytes } });
+  f.h.unmount();
 });

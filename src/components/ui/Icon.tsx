@@ -12,6 +12,8 @@ type MIName = React.ComponentProps<typeof MaterialIcons>['name'];
 type MCIName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
 const MI: Record<string, MIName> = {
+  check_box: 'check-box',
+  check_box_outline_blank: 'check-box-outline-blank',
   local_library: 'local-library',
   library_add_check: 'library-add-check',
   menu_book: 'menu-book',

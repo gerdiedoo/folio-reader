@@ -697,8 +697,12 @@ function PublishPassage({ entry }: { entry: HighlightEntry }) {
     <Pages load={lists} empty="Create a list to share this passage." item={list =>
       <Tile key={list.id} title={list.name} caption={list.is_public ? 'Public list' : 'Private list'} onPress={() => {
         if (!body?.trim()) return;
-        run(() => community.publishPassage(list.id, { entry_id: entry.id, kind, body, book_title: entry.bookTitle }),
-          'Added to list.', () => open({ screen: 'list', list }));
+        const audience = list.is_public ? 'Signed-in readers can see this copy.' : 'Only you can see this copy unless you make the list public.';
+        Alert.alert(`Share this ${kind} in “${list.name}”?`, `${audience} The book title is included.\n\n${body}`, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Add to list', onPress: () => run(() => community.publishPassage(list.id, { entry_id: entry.id, kind, body, book_title: entry.bookTitle }),
+            'Added to list.', () => open({ screen: 'list', list })) },
+        ]);
       }} />} />
     <ListEditor />
   </>;

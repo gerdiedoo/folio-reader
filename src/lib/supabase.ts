@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import { deviceIdentity } from './accountSession';
 import { selectBackend } from './backendConfig';
 import { createOAuthCallbackHandler } from './nativeAuth';
 
@@ -31,12 +32,17 @@ if (!hasSupabaseConfig) {
   );
 }
 
+// Keep the Supabase default key so existing installs retain their session.
+const storageKey = `sb-${new URL(SUPABASE_URL || 'https://placeholder.supabase.co').hostname.split('.')[0]}-auth-token`;
+export const readDeviceIdentity = async () => deviceIdentity(await AsyncStorage.getItem(storageKey));
+
 export const supabase = createClient(
   SUPABASE_URL || 'https://placeholder.supabase.co',
   SUPABASE_KEY || 'placeholder-key',
   {
     auth: {
       storage: AsyncStorage,
+      storageKey,
       autoRefreshToken: true,
       persistSession: true,
       detectSessionInUrl: false, // there is no browser URL in React Native

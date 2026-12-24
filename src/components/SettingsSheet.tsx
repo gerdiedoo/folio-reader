@@ -418,7 +418,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </Text>
               </View>
               <Text style={styles.switchSub}>
-                Scroll continuously, turn pages, or read one word at a time in Line mode.
+                A passage stays the same when you change type size. A page fits your screen. {flowMode === 'single-line' ? 'Line shows one word at a time.' : flowMode === 'paginated' ? 'Pages fits each screen to your type size.' : 'Scroll keeps the text flowing continuously.'}
               </Text>
               <View style={styles.choiceRow}>
                 <ChoiceButton

@@ -445,7 +445,7 @@ def check_reimport_removal():
     finally:db.close()
     assert saved==entries[1:], 'Single re-import removal did not survive restarting Folio'
     show_library_shelf()
-    x,y=reveal_library_book('Re-import '+names[1]+' from a local EPUB')
+    x,y=reveal_library_book('Re-import '+names[1]+' from a local file')
     adb('shell','input','swipe',str(x),str(y),str(x),str(y),'650')
     tap('Remove 1 selected book');tap('Remove '+names[1]+' from Library');find('Book removed.');find('Folio Library')
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library');after=library_record()
@@ -472,7 +472,7 @@ def run():
     adb('shell','settings','put','system','font_scale','1.5');time.sleep(1)
     find('Today’s reading');find('0 books finished this year');screenshot('01b-large-text-reading-summary')
     adb('shell','settings','put','system','font_scale','1.0');time.sleep(1)
-    tap('Import EPUB')
+    tap('Import file')
     # Recent files often already contains the pushed EPUB. Only navigate roots
     # if it is not visible; Android DocumentsUI varies across system images.
     try:tap('folio-device-journey.epub',timeout=15)
@@ -510,9 +510,18 @@ def run():
     find('Scroll reading mode');screenshot('04-reopened-reader')
     reopened=pause_snapshot()
     assert before['readingPosition']==reopened['readingPosition'], 'Closing and reopening rewound the saved source position'
-    adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
-    tap('Resume Folio device journey by Folio test fixture');find('Scroll reading mode');screenshot('05-process-restart')
-    restarted=pause_snapshot(before['id']);assert reopened['readingPosition']==restarted['readingPosition'], 'Restart changed the saved source position'
+    # The workflow runs on a disposable Android emulator. Restore its
+    # network even when an assertion fails.
+    adb('shell','cmd','connectivity','airplane-mode','enable')
+    adb('shell','svc','wifi','disable')
+    try:
+        assert adb('shell','settings','get','global','airplane_mode_on').strip()==b'1'
+        adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
+        tap('Resume Folio device journey by Folio test fixture');find('Scroll reading mode');screenshot('05-process-restart')
+        restarted=pause_snapshot(before['id']);assert reopened['readingPosition']==restarted['readingPosition'], 'Restart changed the saved source position'
+    finally:
+        adb('shell','cmd','connectivity','airplane-mode','disable')
+        adb('shell','svc','wifi','enable')
     launch();tap('Contents');tap('Trust the passage');find('Scroll reading mode')
     short_passage=find('Yes.',contains=True)
     x1,y1,x2,y2=map(int,re.findall(r'\d+',short_passage.get('bounds','')))

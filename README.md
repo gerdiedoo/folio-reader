@@ -1,5 +1,7 @@
 # Folio
 
+[1.1.11 release notes](docs/release-1.1.11.md) cover offline reading, repair, backup groups, device lock, vocabulary and artwork.
+
 ## Run it
 
 ```bash
@@ -9,8 +11,39 @@ cp .env.example .env        # already included; edit if your Supabase project ch
 npx expo start -c
 ```
 
-Scan the QR code with **Expo Go**, or press `a` / `i` for an emulator. Everything used here
-works in Expo Go; no custom native code.
+Use a development build for the Android share inbox. Use a standalone build
+for offline launch tests. A development client that needs Metro cannot load
+the app bundle when disconnected from its development server.
+
+## Offline reading and local files
+
+Folio opens the saved Guest or signed-in library on this device while account
+refresh runs separately. Choose **Library → Downloaded** to find books with
+local reading files. Titles synced from another device may still need a file.
+Sign-in, fetching new books and cloud backups require a connection.
+
+Use **Library → Import file** to add a reflowable EPUB or make a local text
+copy of a document. The original document stays with you. The app stores
+the converted copy for reading and portable backups.
+
+| File | What Folio reads | Import limit |
+| --- | --- | --- |
+| EPUB | Supported reflowable text, structure and artwork | 64 MiB |
+| TXT | UTF-8 text, one passage block per nonempty line | 4 MiB |
+| MD and Markdown | UTF-8 text with hash headings, other markup may remain | 4 MiB |
+| HTML, HTM and XHTML | UTF-8 body text and headings without linked resources | 4 MiB |
+| FB2 | Uncompressed UTF-8 FictionBook body text | 4 MiB |
+| DOCX | Main document text in an unprotected Word file | 16 MiB archive, 4 MiB main XML |
+
+Text copies omit images and original layout. Keep the original files separately.
+The Android share inbox accepts EPUB only. PDF, MOBI, AZW and legacy DOC files
+are unsupported.
+
+To restore publisher artwork, open a saved EPUB and choose **Book actions →
+Edit book → Use EPUB cover → Save book changes**. The preview uses the local
+EPUB. Another device must have its own copy to retrieve the artwork.
+
+See the [product review and offline release checklist](docs/folio-review.md).
 
 ## Supabase setup
 

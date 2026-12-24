@@ -63,12 +63,10 @@ function cleanText(s: string | undefined): string {
   return (s || '').replace(/\s+/g, ' ').trim();
 }
 
-export async function parseEpubFile(fileUri: string, fileName: string, storage?: Pick<LocalStore, 'coversDir' | 'persistBookFile' | 'removeBookFiles'>): Promise<ParsedEpub> {
-  const { coversDir, persistBookFile, removeBookFiles } = storage ?? { coversDir: defaultCoversDir, persistBookFile: defaultPersistBookFile, removeBookFiles: defaultRemoveBookFiles };
+async function openPackage(fileUri: string) {
   if (new File(fileUri).size > 64 * 1024 * 1024) throw new Error('This EPUB exceeds the supported 64 MB file limit.');
   const bytes = await new File(fileUri).bytes();
   if (bytes.length > 64 * 1024 * 1024) throw new Error('This EPUB exceeds the supported 64 MB file limit.');
-  const documentFingerprint = Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
   const zip = await JSZip.loadAsync(bytes);
   const assets = createEpubAssets(zip);
 
@@ -90,18 +88,6 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
   if (asArray<any>(opf.metadata?.meta).some(meta => meta['@_property'] === 'rendition:layout' && textOf(meta) === 'pre-paginated')) throw new Error('Fixed-layout EPUBs are not supported yet. Choose a reflowable edition.');
   const basePath = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
 
-  const title = textOf(opf.metadata?.title) || fileName.replace(/\.epub$/i, '');
-  const author = textOf(opf.metadata?.creator) || 'Unknown Author';
-  const genres = asArray(opf.metadata?.subject).map(textOf).filter(Boolean);
-  const annotation = textOf(opf.metadata?.description);
-  const documentLanguage = textOf(opf.metadata?.language);
-  const identifiers = asArray<any>(opf.metadata?.identifier);
-  const uniqueIdentifierId = opf['@_unique-identifier'];
-  const documentIdentifier = textOf(
-    identifiers.find((identifier) => identifier?.['@_id'] === uniqueIdentifierId) ?? identifiers[0]
-  );
-  const fileSizeBytes = new File(fileUri).size;
-
   // Manifest & spine
   const manifestMap: Record<string, { href: string; mediaType: string; properties: string }> = {};
   asArray<any>(opf.manifest?.item).forEach((item) => {
@@ -115,6 +101,78 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
       };
     }
   });
+
+  return { bytes, zip, assets, opf, basePath, manifestMap };
+}
+
+async function coverArtwork({ zip, assets, opf, basePath, manifestMap }: Awaited<ReturnType<typeof openPackage>>, allowFallback: boolean) {
+  const coverMeta = asArray<any>(opf.metadata?.meta).find((m) => m['@_name'] === 'cover');
+  const coverId = coverMeta?.['@_content'];
+  let coverHref = coverId && manifestMap[coverId] ? manifestMap[coverId].href : '';
+
+  if (!coverHref) {
+    const guide = asArray<any>(opf.guide?.reference).find(ref => ref['@_type'] === 'cover');
+    const items = Object.values(manifestMap).filter((i) => i.mediaType.startsWith('image/'));
+    const coverItem =
+      items.find((i) => i.properties.includes('cover-image')) ||
+      (guide?.['@_href'] ? { href: guide['@_href'] } : undefined) ||
+      items.find((i) => i.href.toLowerCase().includes('cover')) ||
+      (allowFallback ? items.find((i) => /jpe?g|png/.test(i.mediaType)) : undefined);
+    if (coverItem) coverHref = coverItem.href;
+  }
+
+  if (coverHref) {
+    coverHref = coverHref.split('#')[0];
+    let coverPath = resolvePath(basePath, coverHref);
+    let coverZipFile = zip.file(coverPath) || zip.file(coverHref);
+    if (/\.(svg|x?html?)$/i.test(coverHref) && coverZipFile) {
+      const wrapper = parseHtml((await assets.readText(coverZipFile.name)) ?? '');
+      const image = wrapper.querySelector('image, img');
+      const href = image?.getAttribute('src') || image?.getAttribute('href') || image?.getAttribute('xlink:href') || '';
+      const folder = coverPath.includes('/') ? coverPath.slice(0, coverPath.lastIndexOf('/') + 1) : '';
+      if (href && !/^(?:[a-z]+:|\/)/i.test(href)) {
+        coverPath = resolvePath(folder, href);
+        coverZipFile = zip.file(coverPath);
+        coverHref = coverPath;
+      } else coverZipFile = null;
+    }
+    if (coverZipFile && !/\.(svg|x?html?)$/i.test(coverHref)) {
+      const coverBytes = await assets.readBytes(coverZipFile.name, 6 * 1024 * 1024);
+      if (!coverBytes?.length) throw new Error('Empty cover');
+      const ext = coverBytes[0] === 0xff && coverBytes[1] === 0xd8 ? 'jpg'
+        : coverBytes[0] === 137 && coverBytes[1] === 80 ? 'png'
+        : String.fromCharCode(...coverBytes.slice(0, 4)) === 'GIF8' ? 'gif'
+        : String.fromCharCode(...coverBytes.slice(8, 12)) === 'WEBP' ? 'webp' : null;
+      if (ext) return { bytes: coverBytes, ext };
+    }
+  }
+}
+
+/** Read only the package and cover. A preview never changes the saved book. */
+export async function previewEpubCover(fileUri: string) {
+  const art = await coverArtwork(await openPackage(fileUri), false);
+  if (!art) return null;
+  const base64 = await new JSZip().file('art', art.bytes).file('art')!.async('base64');
+  const mime = art.ext === 'jpg' ? 'jpeg' : art.ext;
+  return { ...art, uri: `data:image/${mime};base64,${base64}` };
+}
+
+export async function parseEpubFile(fileUri: string, fileName: string, storage?: Pick<LocalStore, 'coversDir' | 'persistBookFile' | 'removeBookFiles'>): Promise<ParsedEpub> {
+  const { coversDir, persistBookFile, removeBookFiles } = storage ?? { coversDir: defaultCoversDir, persistBookFile: defaultPersistBookFile, removeBookFiles: defaultRemoveBookFiles };
+  const source = await openPackage(fileUri);
+  const { bytes, zip, assets, opf, basePath, manifestMap } = source;
+  const documentFingerprint = Array.from(new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+  const title = textOf(opf.metadata?.title) || fileName.replace(/\.epub$/i, '');
+  const author = textOf(opf.metadata?.creator) || 'Unknown Author';
+  const genres = asArray(opf.metadata?.subject).map(textOf).filter(Boolean);
+  const annotation = textOf(opf.metadata?.description);
+  const documentLanguage = textOf(opf.metadata?.language);
+  const identifiers = asArray<any>(opf.metadata?.identifier);
+  const uniqueIdentifierId = opf['@_unique-identifier'];
+  const documentIdentifier = textOf(
+    identifiers.find((identifier) => identifier?.['@_id'] === uniqueIdentifierId) ?? identifiers[0]
+  );
+  const fileSizeBytes = new File(fileUri).size;
 
   const bookId = `epub-${randomUUID()}`;
 
@@ -212,44 +270,15 @@ export async function parseEpubFile(fileUri: string, fileName: string, storage?:
   let coverUrl = '';
   let partialCover: File | undefined;
   try {
-    const coverMeta = asArray<any>(opf.metadata?.meta).find((m) => m['@_name'] === 'cover');
-    const coverId = coverMeta?.['@_content'];
-    let coverHref = coverId && manifestMap[coverId] ? manifestMap[coverId].href : '';
-
-    if (!coverHref) {
-      const items = Object.values(manifestMap).filter((i) => i.mediaType.startsWith('image/'));
-      const coverItem =
-        items.find((i) => i.properties.includes('cover-image')) ||
-        items.find((i) => i.href.toLowerCase().includes('cover')) ||
-        items.find((i) => /jpe?g|png/.test(i.mediaType));
-      if (coverItem) coverHref = coverItem.href;
-    }
-
-    if (coverHref) {
-      let coverPath = resolvePath(basePath, coverHref);
-      let coverZipFile = zip.file(coverPath) || zip.file(coverHref);
-      if (/\.svg$/i.test(coverHref) && coverZipFile) {
-        const svg = parseHtml((await assets.readText(coverZipFile.name)) ?? '');
-        const image = svg.querySelector('image');
-        const href = image?.getAttribute('href') || image?.getAttribute('xlink:href') || '';
-        const folder = coverPath.includes('/') ? coverPath.slice(0, coverPath.lastIndexOf('/') + 1) : '';
-        if (href && !/^(?:[a-z]+:|\/)/i.test(href)) {
-          coverPath = resolvePath(folder, href);
-          coverZipFile = zip.file(coverPath);
-          coverHref = coverPath;
-        } else coverZipFile = null;
-      }
-      if (coverZipFile && !/\.svg$/i.test(coverHref)) {
-        const coverBytes = await assets.readBytes(coverZipFile.name, 6 * 1024 * 1024);
-        if (!coverBytes?.length) throw new Error('Empty cover');
-        const ext = (coverHref.split('.').pop() || 'jpg').toLowerCase().slice(0, 4);
-        const dest = new File(coversDir(), `${bookId}.${ext}`);
-        if (dest.exists) throw new ImportCollisionError('A saved cover already uses this identifier. Its files have been kept. Import the EPUB again.');
-        partialCover = dest;
-        if (!dest.exists) dest.create();
-        dest.write(coverBytes);
-        coverUrl = dest.uri;
-      }
+    const art = await coverArtwork(source, true);
+    if (art) {
+      const { ext, bytes: coverBytes } = art;
+      const dest = new File(coversDir(), `${bookId}.${ext}`);
+      if (dest.exists) throw new ImportCollisionError('A saved cover already uses this identifier. Its files have been kept. Import the EPUB again.');
+      partialCover = dest;
+      if (!dest.exists) dest.create();
+      dest.write(coverBytes);
+      coverUrl = dest.uri;
     }
   } catch (err) {
     if (err instanceof ImportCollisionError) throw err;

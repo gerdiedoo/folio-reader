@@ -1,3 +1,4 @@
+import { selectBackupBooks } from './backupPlan';
 import JSZip from 'jszip';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -17,11 +18,11 @@ export async function choosePortableBackup(): Promise<PreparedBackup | null> {
 }
 
 /** Run after unmounting the reading UI, so the exported archives form a quiet snapshot. */
-export async function exportPortableBackup(storage: LocalStore, includeOriginals: boolean): Promise<void> {
+export async function exportPortableBackup(storage: LocalStore, includeOriginals: boolean, ids?: string[]): Promise<void> {
   if (!await Sharing.isAvailableAsync()) throw Error('File sharing is unavailable on this device.');
   await recoverPortableRestore(storage);
   await withArchiveLock(storage.storageKey('bookmarks'), async () => undefined);
-  const snapshot = await readBackupSnapshot(storage);
+  const snapshot = selectBackupBooks(await readBackupSnapshot(storage), ids);
   const bytes = await buildPortableBackup(snapshot, {
     readPages: id => storage.readBackupAsset(id, 'pages'),
     readOriginal: book => storage.readBackupAsset(book.id, 'epub'),
@@ -52,4 +53,12 @@ export async function importPortableBackup(storage: LocalStore, backup: Prepared
     }
   }
   await restorePortableBackup(storage, backup, { write: storage.writeRecoveryAsset, remove: storage.removeBookFiles }, preferences, undefined, recoverMatching);
+}
+
+// Share a single large original directly from private storage without allocating
+// its bytes and a second ZIP in the JavaScript heap.
+export async function shareOriginal(storage: LocalStore, id: string) {
+  const uri = storage.savedOriginal(id);
+  if (!uri || !await Sharing.isAvailableAsync()) throw Error('This original cannot be shared on this device.');
+  await Sharing.shareAsync(uri, { mimeType: 'application/epub+zip', dialogTitle: 'Save a separate original' });
 }

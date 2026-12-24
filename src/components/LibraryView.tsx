@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler,
+  Alert, BackHandler,
   FlatList,
   Platform,
   Pressable,
@@ -25,7 +25,8 @@ import { bookMetadata, coverImageUrl, normalizeCoverTint, type BookCoverDraft, t
 import { useIncomingEpub } from '../lib/useIncomingEpub';
 import { IncomingEpubStatus } from './IncomingEpubStatus';
 import type { BookRemovalResult } from '../lib/bookRemoval';
-import { parseEpubFile } from '../lib/epubParser';
+import { previewEpubCover } from '../lib/epubParser';
+import { parseLocalBook } from '../lib/localBook';
 import type { LocalStore } from '../lib/localStore';
 import { colors, F, NAV_SPACE, type } from '../theme';
 import { AppPalette, useAppTheme } from '../AppTheme';
@@ -69,6 +70,9 @@ interface LibraryViewProps {
   onAddEpubBook: (book: Book, pages: BookContentPage[]) => Promise<void>;
   onIncomingBookSaved?: (bookId: string) => void;
   incomingPaused?: boolean;
+  spaceLabel?: string;
+  syncLabel?: string;
+  onRepairBook?: (book: Book, chosen?: { uri: string; name: string }) => Promise<void>;
   onPrepareReadingCopy?: (book: Book) => Promise<void>;
   onSetBookFinished?: (id: string, finished: boolean) => Promise<boolean>;
   onRestoreImportedProgress: (book: Book, pages: BookContentPage[]) => Promise<Book>;
@@ -118,7 +122,7 @@ function formatLastRead(value: string): string {
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
-  visible: isVisible = true, showTodayReading = true, showContinueReading = true,
+  spaceLabel, syncLabel, onRepairBook, visible: isVisible = true, showTodayReading = true, showContinueReading = true,
   searchRequest = 0,
   onSearchRequestHandled,
   storage, sourceSettings, renderCommunity,
@@ -143,6 +147,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   bottomInset,
 }) => {
   const { width, fontScale } = useWindowDimensions();
+  const [showFormats, setShowFormats] = useState(false);
   const summaryStacked = width < 350 || fontScale > 1.25;
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -259,7 +264,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const hiddenSelectedCount = selectedBooks.filter(book => !shownKeys.includes(book.key)).length;
   const filtered = Boolean(query.trim()) || filter !== 'all';
   const resetFilters = () => { setQuery(''); setFilter('all'); };
-  const textStatus = (id: string) => libraryStatus === 'loading' ? 'Checking saved text.' : libraryStatus === 'error' ? 'Saved text could not be checked.' : available.has(id) ? 'Text saved on this device.' : 'EPUB needed on this device.';
+  const textStatus = (id: string) => libraryStatus === 'loading' ? 'Checking saved text.' : libraryStatus === 'error' ? 'Saved text could not be checked.' : available.has(id) ? 'Text saved on this device.' : 'File needed on this device.';
   const addToLibrary = async (book: Book, pages: BookContentPage[]) => {
     book = { ...book, addedAt: book.addedAt || new Date().toISOString() };
     await onAddEpubBook(book, pages);
@@ -295,23 +300,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     if (!canImport) return;
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['application/epub+zip', 'application/octet-stream', '*/*'],
+        type: '*/*',
         copyToCacheDirectory: true,
         multiple: false,
       });
       if (res.canceled || !res.assets?.[0]) return;
       const asset = res.assets[0];
-      if (!/\.epub$/i.test(asset.name)) {
-        showToast('Please choose an .epub file');
-        return;
-      }
       setImporting(true);
-      const { book, pages } = await parseEpubFile(asset.uri, asset.name, storage);
+      const { book, pages } = await parseLocalBook(asset.uri, asset.name, storage);
+      if (book.fileFormat?.endsWith('(text copy)')) {
+        const sample = pages.slice(0, 2).map(page => page.dropCap + page.paragraph1 + ' ' + page.paragraph2Lead + page.highlightedText + page.paragraph2Rest).join(' ').slice(0, 240);
+        const accepted = await new Promise<boolean>(resolve => Alert.alert(book.title,
+          `${pages.length} passages · Text only. Keep the original for images and formatting.\n\n${sample}`,
+          [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Add to Library', onPress: () => resolve(true) }], { cancelable: false }));
+        if (!accepted) { storage.removeBookFiles(book.id, book.coverUrl); return; }
+      }
       const bookWithProgress = await onRestoreImportedProgress(book, pages);
       await addToLibrary(bookWithProgress, pages);
     } catch (err: unknown) {
-      console.warn('EPUB import failed:', err);
-      showToast(err instanceof Error ? err.message : 'Failed to read EPUB file');
+      console.warn('Book import failed:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to read this file');
     } finally {
       setImporting(false);
     }
@@ -321,22 +330,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     if (!canImport) return;
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['application/epub+zip', 'application/octet-stream', '*/*'],
+        type: '*/*',
         copyToCacheDirectory: true,
         multiple: false,
       });
       if (res.canceled || !res.assets?.[0]) return;
       const asset = res.assets[0];
-      if (!/\.epub$/i.test(asset.name)) {
-        showToast('Please choose an .epub file');
-        return;
-      }
       setReimportingId(recovery.id);
-      const { book, pages } = await parseEpubFile(asset.uri, asset.name, storage);
+      const { book, pages } = await parseLocalBook(asset.uri, asset.name, storage);
       await onReimportRecoveryBook(recovery, book, pages);
     } catch (err: unknown) {
-      console.warn(`EPUB re-import failed for "${recovery.title}":`, err);
-      showToast(err instanceof Error ? err.message : 'Failed to re-import EPUB');
+      console.warn(`Book re-import failed for "${recovery.title}":`, err);
+      showToast(err instanceof Error ? err.message : 'Failed to re-import this book');
     } finally {
       setReimportingId(null);
     }
@@ -347,7 +352,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   if (selectedBook) return renderLibraryDetails({
     selectedBook, libraryStatus, available: available.has(selectedBook.id), renderCommunity,
-    globalCoverStyle, onOpenBook, openingBookId, onSetBookFinished, onPrepareReadingCopy, bottomInset,
+    globalCoverStyle, onOpenBook, openingBookId, onSetBookFinished, onRepairBook, onPrepareReadingCopy, bottomInset,
     showBookActions, closeBookActions, showDiagnostics, setShowDiagnostics, removalDialog,
     incomingStatus: <IncomingEpubStatus state={incoming} />,
     onEdit: () => { setEditing(selectedBook); onSelectBook(null); },
@@ -395,7 +400,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {libraryBookStatus(b)} · Position {b.currentPage} of {b.totalPages}
                     </Text>
                   ) : null}
-                  {libraryStatus === 'ready' && !available.has(b.id) && <Text style={styles.listBookProgress}>EPUB needed on this device</Text>}
+                  {libraryStatus === 'ready' && !available.has(b.id) && <Text style={styles.listBookProgress}>File needed on this device</Text>}
                 </View>
               </Pressable>
               {!selecting && <View pointerEvents="box-none" style={viewMode === 'grid' ? styles.coverActions : StyleSheet.absoluteFill}>
@@ -426,8 +431,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 ]}
                 accessibilityRole={selecting ? 'checkbox' : 'button'}
                 accessibilityState={{ disabled, busy: isReimporting, ...(selecting ? { checked: selectedIds.has(key) } : {}) }}
-                accessibilityLabel={selecting ? `${recovery.title} by ${recovery.author}. Needs re-import.` : `Re-import ${recovery.title} from a local EPUB`}
-                accessibilityHint={selecting ? 'Select or deselect this book' : 'Choose the original EPUB. Hold to select for removal.'}
+                accessibilityLabel={selecting ? `${recovery.title} by ${recovery.author}. Needs re-import.` : `Re-import ${recovery.title} from a local file`}
+                accessibilityHint={selecting ? 'Select or deselect this book' : 'Choose the original file. Hold to select for removal.'}
                 accessibilityActions={[{ name: 'longpress', label: selecting ? 'Toggle book selection' : 'Select book' }]}
                 onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress' && canImport) selectBook(key); }}
               >
@@ -467,7 +472,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <Text style={[viewMode === 'grid' ? styles.shelfAuthor : styles.cardAuthor, viewMode === 'grid' && columns === 3 && shelfStyles.denseAuthor]} numberOfLines={viewMode === 'grid' ? 2 : 1} ellipsizeMode="tail">{recovery.author}</Text>
                   {viewMode === 'list' ? (
                     <>
-                      <Text style={styles.listBookProgress}>Needs the original EPUB file</Text>
+                      <Text style={styles.listBookProgress}>Needs the original file</Text>
                       <View style={[styles.listRecoveryBadge, { backgroundColor: colors.primaryContainer }]}>
                         <Icon
                           name={isReimporting ? 'sync' : 'upload_file'}
@@ -544,6 +549,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </View>}
       ListHeaderComponent={<View style={styles.collectionHeader}>
       <IncomingEpubStatus state={incoming} />
+      {!!spaceLabel && <Text style={{ ...type.bodySm, color: colors.muted }}>
+        {spaceLabel} · {available.size} on device · {syncLabel}
+      </Text>}
       {libraryStatus !== 'ready' && (
         <View style={styles.statusCard}>
           <Text accessibilityRole={libraryStatus === 'error' ? 'alert' : undefined} accessibilityLiveRegion="polite" style={styles.statusText}>
@@ -551,23 +559,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </Text>
         </View>
       )}
-      {!searching && !selecting && <>{showTodayReading && <View testID="library-reading-summary" style={[styles.goalCard, summaryStacked && styles.goalCardStacked]}>
-        <View style={[styles.readingToday, summaryStacked && styles.readingTodayStacked]}>
-          <View style={styles.readingTimeIcon}><Icon name="schedule" size={20} color={colors.primary} /></View>
-          <View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.goalTitle}>Today’s reading</Text><Text style={styles.goalSub}>{readingTimeLabel} read today</Text></View>
-        </View>
-        <View style={[styles.readingStats, summaryStacked && styles.readingStatsStacked]}>
-          <View accessible accessibilityLabel={`${readingGoal.streakDays} day streak`} style={styles.readingStat}>
-            <View style={styles.statTotal}><Icon name="local_fire_department" size={15} color={colors.primary} /><Text style={styles.statValue}>{readingGoal.streakDays}</Text></View>
-            <Text style={styles.statLabel}>Streak</Text>
-          </View>
-          <View accessible accessibilityLabel={`${readingGoal.booksFinishedYear} ${readingGoal.booksFinishedYear === 1 ? 'book' : 'books'} finished this year`} style={styles.readingStat}>
-            <View style={styles.statTotal}><Icon name="book" size={15} color={colors.primary} /><Text style={styles.statValue}>{readingGoal.booksFinishedYear}</Text></View>
-            <Text style={styles.statLabel}>Finished</Text>
-          </View>
-        </View>
-      </View>}
-
+      {!searching && !selecting && <>
       {/* Continue reading */}
       {libraryStatus === 'ready' && showContinueReading && (featured ? (
         <View>
@@ -601,9 +593,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <View style={styles.emptyCard}>
           <Icon name="local_library" size={36} color={colors.secondaryFixedDim} />
           <Text accessibilityRole="header" style={styles.emptyTitle}>{books.length || recoveryBooks.length ? 'Choose your next read' : 'Your library is empty'}</Text>
-          <Text style={styles.emptyBody}>{books.length || recoveryBooks.length ? 'Open a book below to start reading, or re-import an EPUB whose text is missing.' : 'Browse books or import an EPUB from your device to start reading.'}</Text>
+          <Text style={styles.emptyBody}>{books.length || recoveryBooks.length ? 'Open a book below to start reading, or re-import a book whose text is missing.' : 'Browse books or import a file from your device to start reading.'}</Text>
         </View>
       ))}
+
+      {showTodayReading && <View testID="library-reading-summary" style={[styles.goalCard, summaryStacked && styles.goalCardStacked]}>
+        <View style={[styles.readingToday, summaryStacked && styles.readingTodayStacked]}>
+          <View style={styles.readingTimeIcon}><Icon name="schedule" size={20} color={colors.primary} /></View>
+          <View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.goalTitle}>Today’s reading</Text><Text style={styles.goalSub}>{readingTimeLabel} read today</Text></View>
+        </View>
+        <View style={[styles.readingStats, summaryStacked && styles.readingStatsStacked]}>
+          <View accessible accessibilityLabel={`${readingGoal.streakDays} day streak`} style={styles.readingStat}>
+            <View style={styles.statTotal}><Icon name="local_fire_department" size={15} color={colors.primary} /><Text style={styles.statValue}>{readingGoal.streakDays}</Text></View>
+            <Text style={styles.statLabel}>Streak</Text>
+          </View>
+          <View accessible accessibilityLabel={`${readingGoal.booksFinishedYear} ${readingGoal.booksFinishedYear === 1 ? 'book' : 'books'} finished this year`} style={styles.readingStat}>
+            <View style={styles.statTotal}><Icon name="book" size={15} color={colors.primary} /><Text style={styles.statValue}>{readingGoal.booksFinishedYear}</Text></View>
+            <Text style={styles.statLabel}>Finished</Text>
+          </View>
+        </View>
+      </View>}
 
       {/* Get books: browse the free catalog, or import a file */}
       <View style={styles.bookSourceActions}>
@@ -615,11 +624,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </View>
           <Icon name="chevron_right" size={20} color="#fff" />
         </Pressable>
-        <Pressable onPress={handleImport} disabled={!canImport} accessibilityRole="button" accessibilityLabel="Import EPUB" accessibilityState={{ disabled: !canImport, busy: importing }} style={[styles.importBtn, !canImport && { opacity: 0.7 }]}>
+        <Pressable onPress={handleImport} disabled={!canImport} accessibilityRole="button" accessibilityLabel="Import file" accessibilityState={{ disabled: !canImport, busy: importing }} style={[styles.importBtn, !canImport && { opacity: 0.7 }]}>
           <Icon name={importing ? 'sync' : 'upload_file'} size={20} color={colors.primary} spin={importing} />
-          <Text style={styles.importText}>{importing ? 'Reading…' : 'Import EPUB'}</Text>
+          <Text style={styles.importText}>{importing ? 'Reading…' : 'Import file'}</Text>
         </Pressable>
       </View>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showFormats }} onPress={() => setShowFormats(!showFormats)}
+        style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ ...type.labelSm, color: colors.primary }}>{showFormats ? 'Hide supported formats' : 'Supported file formats'}</Text>
+      </Pressable>
+      {showFormats && <Text style={{ ...type.bodySm, color: colors.muted }}>
+        EPUB up to 64 MB. Text copies from UTF-8 TXT, Markdown, HTML and FB2 up to 4 MB or DOCX up to 16 MB. Keep your original for images and layout.
+      </Text>}
       </>}
 
       {/* Saved passages sit beside collection filters, without a separate shortcut row. */}
@@ -641,7 +657,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {viewMode === 'grid' && columns !== gridColumns && <Text style={styles.resultCount}>Using {columns} {columns === 1 ? 'column' : 'columns'} to keep this layout readable.</Text>}
 
       {(searching || filtered || libraryStatus !== 'ready') && <Text accessibilityLiveRegion="polite" style={styles.resultCount}>
-        {libraryStatus === 'loading' ? 'Checking saved books…' : libraryStatus === 'error' ? 'Saved library unavailable' : `${visible.length} ${visible.length === 1 ? 'book' : 'books'} · ${readingTimeLabel} read today${visibleRecoveryBooks.length ? ` · ${visibleRecoveryBooks.length} need an EPUB` : ''}`}
+        {libraryStatus === 'loading' ? 'Checking saved books…' : libraryStatus === 'error' ? 'Saved library unavailable' : `${visible.length} ${visible.length === 1 ? 'book' : 'books'} · ${readingTimeLabel} read today${visibleRecoveryBooks.length ? ` · ${visibleRecoveryBooks.length} need a file` : ''}`}
       </Text>}
 
       </View>}
@@ -699,7 +715,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   </>;
 };
 
-type LibraryDetailsProps = Pick<LibraryViewProps, 'libraryStatus' | 'renderCommunity' | 'globalCoverStyle' | 'onOpenBook' | 'openingBookId' | 'onSetBookFinished' | 'onPrepareReadingCopy' | 'bottomInset' | 'showBookActions' | 'closeBookActions'> & {
+type LibraryDetailsProps = Pick<LibraryViewProps, 'libraryStatus' | 'renderCommunity' | 'globalCoverStyle' | 'onOpenBook' | 'openingBookId' | 'onSetBookFinished' | 'onRepairBook' | 'onPrepareReadingCopy' | 'bottomInset' | 'showBookActions' | 'closeBookActions'> & {
   selectedBook: Book;
   available: boolean;
   showDiagnostics: boolean;
@@ -711,7 +727,7 @@ type LibraryDetailsProps = Pick<LibraryViewProps, 'libraryStatus' | 'renderCommu
 };
 function renderLibraryDetails({
   selectedBook, libraryStatus, available, renderCommunity, globalCoverStyle, onOpenBook, openingBookId,
-  onSetBookFinished, onPrepareReadingCopy, bottomInset, showBookActions, closeBookActions,
+  onSetBookFinished, onRepairBook, onPrepareReadingCopy, bottomInset, showBookActions, closeBookActions,
   showDiagnostics, setShowDiagnostics, incomingStatus, removalDialog, onEdit, onRemove,
 }: LibraryDetailsProps, styles: ReturnType<typeof createStyles>, colors: AppPalette, width: number, summaryStacked: boolean) {
   const status = libraryBookStatus(selectedBook);
@@ -734,7 +750,22 @@ function renderLibraryDetails({
 
         {!canRead && <Text style={styles.emptyBody}>{libraryStatus === 'loading' ? 'Checking the saved reading files…'
           : libraryStatus === 'error' ? 'Your saved library could not be loaded. Restart Folio before making changes.'
-          : 'The reading text is not saved on this device. Return to Library and import the EPUB to read it here.'}</Text>}
+          : 'Reading text unavailable. Use the matching original to recover your saved passage.'}</Text>}
+
+        {!canRead && libraryStatus === 'ready' && onRepairBook && selectedBook.documentFingerprint && <>
+          {!!selectedBook.fileLocation && <Pressable accessibilityRole="button" disabled={!!openingBookId}
+            onPress={() => void onRepairBook(selectedBook)} style={styles.photoBtn}>
+            <Text style={styles.photoText}>{openingBookId ? 'Repairing…' : 'Repair from saved file'}</Text>
+          </Pressable>}
+          <Pressable accessibilityRole="button" disabled={!!openingBookId} style={styles.photoBtn} onPress={async () => {
+            try {
+              const pick = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+              if (!pick.canceled && pick.assets[0]) await onRepairBook(selectedBook, pick.assets[0]);
+            } catch { Alert.alert('Cannot open file picker', 'Try choosing your file again.'); }
+          }}><Text style={styles.photoText}>Choose matching file</Text></Pressable>
+        </>}
+        {!canRead && libraryStatus === 'ready' && !selectedBook.documentFingerprint &&
+          <Text style={styles.emptyBody}>This older book has no edition identifier. Import it separately from Library.</Text>}
 
         <View style={styles.detailsPageSection}>
           <View style={styles.detailsSectionHeader}>
@@ -919,8 +950,11 @@ export const CoverEditor: React.FC<{
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [title, setTitle] = useState(book.title);
   const [author, setAuthor] = useState(book.author || '');
+  const [followDefault, setFollowDefault] = useState(!book.coverStyle);
   const [style, setStyle] = useState<'image' | 'typographic'>(book.coverStyle || globalStyle);
   const [url, setUrl] = useState(book.coverUrl?.startsWith('http') ? book.coverUrl : '');
+  const [embedded, setEmbedded] = useState<Awaited<ReturnType<typeof previewEpubCover>>>(null);
+  const [readingCover, setReadingCover] = useState(false);
   const [pickedUri, setPickedUri] = useState<string | undefined>(undefined);
   const [tint, setTint] = useState<ClothTint>(() => normalizeCoverTint(book.coverTint));
   const savePending = useRef(false);
@@ -928,22 +962,23 @@ export const CoverEditor: React.FC<{
   const [saving, setSaving] = useState(false);
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const busy = saving || choosingPhoto;
+  const busy = saving || choosingPhoto || readingCover;
   const working = () => savePending.current || photoPending.current;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const close = () => { if (!working()) onClose(); };
   // URL text is separate from the picked image draft; nothing is copied until Apply.
-  const previewUri = pickedUri ?? (/^https?:\/\//i.test(url.trim()) ? url.trim() : book.coverUrl);
+  const previewUri = embedded?.uri ?? pickedUri ?? (/^https?:\/\//i.test(url.trim()) ? url.trim() : book.coverUrl);
   const apply = async () => {
     if (!mounted.current || working()) return;
     setSaveError(null);
     let draft: BookCoverDraft;
     try {
       const image: BookCoverDraft['image'] = style !== 'image' ? { kind: 'keep' }
+        : embedded ? { kind: 'embedded', art: { bytes: embedded.bytes, ext: embedded.ext } }
         : pickedUri ? { kind: 'photo', uri: pickedUri }
         : url.trim() ? { kind: 'url', url: coverImageUrl(url) } : { kind: 'keep' };
-      draft = { style, tint, image, metadata: bookMetadata(title, author) };
+      draft = { style, tint, image, ...(followDefault ? { followDefault: true } : {}), metadata: bookMetadata(title, author) };
     } catch (error) { setSaveError(error instanceof Error ? error.message : 'Enter a valid image URL.'); return; }
     savePending.current = true; setSaving(true);
     try {
@@ -953,6 +988,22 @@ export const CoverEditor: React.FC<{
       else setSaveError(result.message);
     } catch { if (mounted.current) setSaveError('The book changes could not be confirmed. Your draft is still here; check the book in Library before retrying.'); }
     finally { savePending.current = false; if (mounted.current) setSaving(false); }
+  };
+
+  const chooseEmbedded = async () => {
+    if (!mounted.current || working() || !book.fileLocation) return;
+    photoPending.current = true; setReadingCover(true); setSaveError(null);
+    try {
+      const art = await previewEpubCover(book.fileLocation);
+      if (!mounted.current) return;
+      if (!art) { setSaveError('No supported cover image was found in this EPUB. Your current cover is unchanged.'); return; }
+      setEmbedded(art); setPickedUri(undefined); setUrl(''); setStyle('image'); setFollowDefault(false);
+    } catch {
+      if (mounted.current) setSaveError('Could not read the cover. Check that the original EPUB is saved on this device.');
+    } finally {
+      photoPending.current = false;
+      if (mounted.current) setReadingCover(false);
+    }
   };
 
   const choosePhoto = async () => {
@@ -969,7 +1020,7 @@ export const CoverEditor: React.FC<{
       if (!mounted.current || res.canceled) return;
       const uri = res.assets?.[0]?.uri;
       if (!uri || !/^(?:file|content):\/\//i.test(uri)) { setSaveError('This photo could not be opened. Choose another image.'); return; }
-      setPickedUri(uri); setUrl(''); setStyle('image');
+      setEmbedded(null); setPickedUri(uri); setUrl(''); setStyle('image'); setFollowDefault(false);
     } catch { if (mounted.current) setSaveError('The photo picker could not be opened. Your current draft has been kept. Try again.'); }
     finally { photoPending.current = false; if (mounted.current) setChoosingPhoto(false); }
   };
@@ -1013,11 +1064,18 @@ export const CoverEditor: React.FC<{
           </View>
 
           <Text style={styles.editLabel}>Cover</Text>
+          <Pressable accessibilityRole="checkbox" accessibilityLabel="Follow library cover setting"
+            accessibilityState={{ checked: followDefault, disabled: busy }} disabled={busy}
+            onPress={() => { if (!working()) { setFollowDefault(!followDefault); if (!followDefault) setStyle(globalStyle); } }}
+            style={[styles.photoBtn, { minHeight: 48 }]}>
+            <Icon name={followDefault ? 'check_box' : 'check_box_outline_blank'} size={19} color={colors.primary} />
+            <Text style={styles.photoText}>Follow library setting</Text>
+          </Pressable>
           <View style={styles.coverToggle}>
             {(['image', 'typographic'] as const).map((s) => (
               <Pressable
                 key={s}
-                onPress={() => { if (!working()) { setStyle(s); setSaveError(null); } }}
+                onPress={() => { if (!working()) { setFollowDefault(false); setStyle(s); setSaveError(null); } }}
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel={`${s === 'image' ? 'Illustrated' : 'Typographic'} cover`}
@@ -1032,6 +1090,13 @@ export const CoverEditor: React.FC<{
             ))}
           </View>
 
+          {book.fileLocation && (!book.fileFormat || book.fileFormat === 'EPUB') && (
+            <Pressable onPress={chooseEmbedded} disabled={busy} accessibilityRole="button" accessibilityLabel="Use EPUB cover"
+              accessibilityState={{ disabled: busy, busy: readingCover, selected: !!embedded && style === 'image' }} style={styles.photoBtn}>
+              <Icon name="image" size={18} color={colors.primary} />
+              <Text style={styles.photoText}>{readingCover ? 'Reading cover…' : 'Use EPUB cover'}</Text>
+            </Pressable>
+          )}
           {style === 'image' ? (
             <View style={{ gap: 8 }}>
               <TextInput
@@ -1041,7 +1106,7 @@ export const CoverEditor: React.FC<{
                 onChangeText={(t) => {
                   if (working()) return;
                   setSaveError(null);
-                  setUrl(t);
+                  setFollowDefault(false); setEmbedded(null); setUrl(t);
                   setPickedUri(undefined);
                 }}
                 placeholder="Paste an image URL (https://…)"
@@ -1050,7 +1115,7 @@ export const CoverEditor: React.FC<{
                 autoCorrect={false}
                 style={styles.urlInput}
               />
-              <Text style={{ ...type.bodySm, color: colors.muted }}>{pickedUri ? 'The selected photo will be saved when you save changes.' : 'Leave blank to keep the current image. Remote image availability depends on its host.'}</Text>
+              <Text style={{ ...type.bodySm, color: colors.muted }}>{embedded ? 'EPUB cover selected. Save changes to use it offline.' : pickedUri ? 'The selected photo will be saved when you save changes.' : 'Leave blank to keep the current image. Remote image availability depends on its host.'}</Text>
               <Pressable onPress={choosePhoto} disabled={busy} accessibilityRole="button" accessibilityLabel="Choose cover from photos" accessibilityState={{ disabled: busy, busy: choosingPhoto }} style={styles.photoBtn}>
                 <Icon name="upload" size={18} color={colors.primary} />
                 <Text style={styles.photoText}>{choosingPhoto ? 'Choosing…' : 'Choose from photos'}</Text>

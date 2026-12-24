@@ -10,6 +10,7 @@ import { useDictionaryLookup } from '../lib/useDictionaryLookup';
 
 interface DictionaryModalProps {
   initialWord?: string;
+  savedCards?: LexiconEntry[];
   contextPassage?: string;
   /** Book the lookup originated from, so saved cards are filed under it. */
   bookId: string;
@@ -22,7 +23,7 @@ interface DictionaryModalProps {
 }
 
 export const DictionaryModal: React.FC<DictionaryModalProps> = ({
-  initialWord = '',
+  savedCards, initialWord = '',
   contextPassage = '',
   bookId, source,
   onClose,
@@ -34,12 +35,17 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [searchTerm, setSearchTerm] = useState(initialWord);
-  const { lookup, retry } = useDictionaryLookup(searchTerm);
+  const [personal, setPersonal] = useState('');
+  const saved = useMemo(() => {
+    const term = searchTerm.trim().normalize('NFC').toLowerCase();
+    return savedCards?.find(card => card.word.trim().normalize('NFC').toLowerCase() === term);
+  }, [searchTerm, savedCards]);
+  const { lookup, retry } = useDictionaryLookup(searchTerm, saved);
   const key = lookup.key;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const pendingSave = useRef(false);
-  const changeTerm = (value: string) => { if (!pendingSave.current) { setSaveError(null); setSearchTerm(value); } };
+  const changeTerm = (value: string) => { if (!pendingSave.current) { setSaveError(null); setPersonal(''); setSearchTerm(value); } };
   const speechRequest = useRef(0);
   useEffect(() => {
     const stop = () => { speechRequest.current++; void Speech.stop().catch(() => {}); };
@@ -48,7 +54,9 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
     return () => { stop(); subscription.remove(); };
   }, [key]);
 
-  const entry = lookup.status === 'found' ? lookup.entry : null;
+  const entry = personal.trim() && key && key.length <= 80
+    ? { definition: personal.trim(), phonetic: '', partOfSpeech: 'Personal', example: '', synonyms: [] as string[] }
+    : lookup.status === 'found' ? lookup.entry : null;
 
   const handlePronounce = async () => {
     if (!key) return;
@@ -152,9 +160,15 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
           </View>
         )}
 
+        {!!key && key.length <= 80 && (lookup.status !== 'found' || !!personal) && (
+          <TextInput editable={!saving} value={personal} onChangeText={setPersonal}
+            accessibilityLabel="Write your own definition" placeholder="Write your own definition offline"
+            placeholderTextColor={colors.muted} multiline maxLength={2000}
+            style={[styles.note, { minHeight: 72, borderWidth: 1, borderColor: colors.outline, padding: 12, borderRadius: 10, color: colors.onSurface }]} />
+        )}
         {entry && (
           <>
-            <Text style={styles.note}>{lookup.status === 'found' && lookup.source === 'bundled' ? 'Bundled English definition · available offline' : 'English definition · Free Dictionary API'}</Text>
+            <Text style={styles.note}>{personal.trim() ? 'Personal definition' : lookup.status === 'found' && lookup.source === 'saved' ? 'Saved vocabulary · available offline' : lookup.status === 'found' && lookup.source === 'bundled' ? 'Bundled English definition · available offline' : 'English definition · Free Dictionary API'}</Text>
             <View>
               <Text style={styles.section}>DEFINITION</Text>
               <Text style={styles.definition}>{entry.definition}</Text>

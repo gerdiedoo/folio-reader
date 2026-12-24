@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { planBackup, type BackupItem } from '../lib/backupPlan';
 import type { PreparedBackup } from '../lib/portableBackup';
 import { colors, F, type } from '../theme';
 import { AppPalette, useAppTheme } from '../AppTheme';
@@ -12,6 +13,7 @@ import { ProgressBar } from './ui/ProgressBar';
 
 interface AccountScreenProps {
   goal: ReadingGoal;
+  lock?: { enabled: boolean; busy: boolean; toggle(): Promise<void> } | null;
   hasLegacyData?: boolean;
   authError?: string;
   libraryStatus: 'loading' | 'ready' | 'error';
@@ -23,7 +25,9 @@ interface AccountScreenProps {
   onBackupLibrary: () => Promise<number>;
   onRestoreLibrary: (onProgress: (progress: LibraryRestoreProgress) => void) => Promise<LibraryRestoreResult | null>;
   onChooseSafetyCopy?: () => Promise<PreparedBackup | null>;
-  onExportSafetyCopy?: (includeOriginals: boolean) => void;
+  inspectFiles?: () => BackupItem[];
+  onShareOriginal?: (id: string) => Promise<void>;
+  onExportSafetyCopy?: (includeOriginals: boolean, ids?: string[]) => void;
   onRestoreSafetyCopy?: (copy: PreparedBackup, preferences: boolean, recoverMatching?: boolean) => void;
   syncSummary?: string;
   onSyncNow?: () => void;
@@ -55,7 +59,7 @@ const GoogleG: React.FC = () => (
 );
 
 export const AccountScreen: React.FC<AccountScreenProps> = ({
-  goal, hasLegacyData = false, authError,
+  goal, lock, hasLegacyData = false, authError,
   libraryStatus,
   bookCount,
   user,
@@ -64,7 +68,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
   onSignOut,
   onBackupLibrary,
   onRestoreLibrary,
-  onChooseSafetyCopy, onExportSafetyCopy, onRestoreSafetyCopy,
+  inspectFiles, onShareOriginal, onChooseSafetyCopy, onExportSafetyCopy, onRestoreSafetyCopy,
   syncSummary, onReviewConflicts, onSyncNow, syncBusy, lastVerifiedAt,
   showToast,
 }) => {
@@ -83,12 +87,22 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
   const [showSetupGuide, setShowSetupGuide] = useState(false);
   const [recoverMatching, setRecoverMatching] = useState(true);
   const [safetyCopy, setSafetyCopy] = useState<PreparedBackup | null>(null);
+  const [files, setFiles] = useState<BackupItem[] | null>(null);
+  const [excluded, setExcluded] = useState(new Set<string>());
+  const [choosingBooks, setChoosingBooks] = useState(false);
   const [includeOriginals, setIncludeOriginals] = useState(true);
+  const plan = planBackup(files ?? [], includeOriginals, excluded);
   const [restorePreferences, setRestorePreferences] = useState(false);
   const isSigningIn = action === 'signin';
   const libraryAction = action === 'backup' || action === 'restore' ? action : null;
   const busy = action !== null;
   const libraryUnavailable = libraryStatus !== 'ready' || busy;
+  const exportDisabled = libraryUnavailable || plan.blocked || (!!inspectFiles && !files);
+  useEffect(() => {
+    if (!inspectFiles || libraryStatus !== 'ready') return;
+    try { setFiles(inspectFiles()); }
+    catch { setActionError('Could not inspect saved files. Reopen Account to retry.'); }
+  }, [inspectFiles, libraryStatus]);
   const close = () => { if (!pending.current) onClose(); };
 
   useEffect(() => {
@@ -171,8 +185,18 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             <Text style={[styles.backupDescription, { color: colors.onSurface }]}>Your older library is preserved on this device.</Text>
             <Text style={styles.backupDescription}>It hasn’t been assigned to this reading space. Guest and accounts keep separate books and notes. Keep this app installed while reviewing Account help.</Text>
           </View>}
+          {lock && <>
+            <Pressable accessibilityRole="switch" accessibilityLabel="Lock Folio on this device"
+              accessibilityState={{ checked: lock.enabled, disabled: busy || lock.busy }}
+              disabled={busy || lock.busy} style={styles.helpRow}
+              onPress={() => { setActionError(null); void lock.toggle().catch(() => setActionError('Device lock was not changed. Set up a screen lock and confirm your identity to try again.')); }}>
+              <Text style={styles.helpText}>Device lock · {lock.enabled ? 'On' : 'Off'}</Text>
+            </Pressable>
+            <Text style={styles.backupDescription}>Require device authentication when opening Folio or returning from another app. Applies to Guest and all accounts on this device.</Text>
+          </>}
           {lastVerifiedAt && <Text style={styles.backupDescription}>Last account check: {new Date(lastVerifiedAt).toLocaleString()}</Text>}
           {onSyncNow && <Pressable accessibilityRole="button" accessibilityLabel="Check account synchronization" disabled={busy || syncBusy} accessibilityState={{ disabled: busy || syncBusy, busy: syncBusy }} onPress={() => { if (!busy && !syncBusy) onSyncNow(); }} style={styles.helpRow}><Text style={styles.helpText}>{syncBusy ? 'Checking synchronization…' : 'Check synchronization'}</Text></Pressable>}
+          <Text style={styles.backupDescription}>Book titles, reading positions and saved annotations can sync when signed in. Reading files and local covers stay on this device.</Text>
           {syncSummary && <Text accessibilityLiveRegion="polite" style={styles.backupDescription}>{syncSummary}</Text>}
           {onReviewConflicts && <Pressable accessibilityRole="button" accessibilityLabel="Review account changes" disabled={busy} onPress={() => { if (!pending.current) onReviewConflicts(); }} style={styles.helpRow}><Text style={styles.helpText}>Review conflicting versions</Text></Pressable>}
 
@@ -213,7 +237,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
               </View>
               <Text style={[styles.backupDescription, { color: colors.muted }]}>
                 Save your book list and exact reading passages when available. Restore adds missing books and keeps existing reading progress.
-                A saved passage needs the same EPUB edition. This backup excludes EPUB files, notes and bookmarks; include them in a portable safety copy.
+                A saved passage needs the same edition. This backup excludes EPUB files, notes and bookmarks. Use a portable safety copy for those and converted text copies.
               </Text>
               {libraryStatus === 'ready' && bookCount === 0 && <Text style={styles.backupDescription}>Add or restore a book before backing up. An empty library will not replace your account backup.</Text>}
               {libraryStatus !== 'ready' && <Text accessibilityLiveRegion="polite" style={styles.backupDescription}>{libraryStatus === 'loading' ? 'Loading your saved library before backup or restore…' : 'Your saved library could not be loaded. Restart Folio before backup or restore.'}</Text>}
@@ -303,8 +327,41 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
           <Pressable accessibilityRole="checkbox" accessibilityLabel="Include original EPUB files" accessibilityState={{ checked: includeOriginals, disabled: busy }} disabled={busy} onPress={() => setIncludeOriginals(value => !value)} style={styles.helpRow}>
             <Text style={styles.helpText}>{includeOriginals ? '☑' : '☐'} Include original EPUB files</Text>
           </Pressable>
+          <Text style={styles.guideIntro}>For other formats, Folio keeps a converted text copy. Keep the original document separately.</Text>
+          {files && <>
+            <Text style={styles.guideIntro} accessibilityLiveRegion="polite">
+              {plan.selected.length} selected · {plan.selected.length - plan.unavailable.length} with reading files · {(plan.bytes / 1048576).toFixed(1)} MB before compression and notes
+            </Text>
+            {!!plan.unavailable.length && <Text style={styles.guideIntro}>Missing text for {plan.unavailable.map(f => f.title).join(', ')}. These entries may need re-import.</Text>}
+            {includeOriginals && !!plan.missing.length && <Text style={styles.guideIntro}>Originals unavailable for {plan.missing.map(f => f.title).join(', ')}.</Text>}
+            {!!plan.large.length && <Text style={styles.feedback}>Save {plan.large.map(f => f.title).join(', ')} separately under Choose books, then turn off original EPUBs to export the reading text and notes.</Text>}
+            {(plan.bytes > 48 * 1048576 || plan.selected.length > 350) && <Text style={styles.guideIntro}>This collection may exceed one ZIP. Export smaller groups or exclude originals.</Text>}
+            {!!files.length && <Pressable accessibilityRole="button" accessibilityState={{ expanded: choosingBooks }} onPress={() => setChoosingBooks(!choosingBooks)} style={styles.helpRow}>
+              <Text style={styles.helpText}>{choosingBooks ? 'Hide books' : 'Choose books or save originals separately'}</Text>
+            </Pressable>}
+            {choosingBooks && <>
+              <Text style={styles.guideIntro}>Each group includes saved work for its selected books. Export each group separately.</Text>
+              <Pressable accessibilityRole="button" style={styles.helpRow} onPress={() => setExcluded(excluded.size ? new Set() : new Set(files.map(f => f.id)))}>
+                <Text style={styles.helpText}>{excluded.size ? 'Select all' : 'Clear selection'}</Text>
+              </Pressable>
+              {files.map(f => <View key={f.id}>
+                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !excluded.has(f.id) }}
+                  style={styles.helpRow} onPress={() => setExcluded(previous => {
+                    const next = new Set(previous);
+                    if (next.has(f.id)) next.delete(f.id); else next.add(f.id);
+                    return next;
+                  })}>
+                  <Text style={styles.helpText}>{excluded.has(f.id) ? '☐' : '☑'} {f.title}</Text>
+                </Pressable>
+                {!!f.original && onShareOriginal && <Pressable accessibilityRole="button" style={styles.helpRow} accessibilityLabel={`Save original of ${f.title}`}
+                  onPress={() => void onShareOriginal(f.id).catch(() => showToast('Could not share this original.'))}>
+                  <Text style={styles.helpText}>Save original separately · {(f.original / 1048576).toFixed(1)} MB</Text>
+                </Pressable>}
+              </View>)}
+            </>}
+          </>}
           <View style={styles.backupActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Export safety copy" disabled={libraryUnavailable} accessibilityState={{ disabled: libraryUnavailable }} style={styles.backupButton} onPress={() => { if (!pending.current && libraryStatus === 'ready') onExportSafetyCopy(includeOriginals); }}><Text style={styles.backupButtonText}>Export copy</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Export safety copy" disabled={exportDisabled} accessibilityState={{ disabled: exportDisabled }} style={styles.backupButton} onPress={() => { if (!pending.current && !exportDisabled) onExportSafetyCopy(includeOriginals, excluded.size ? plan.selected.map(f => f.id) : undefined); }}><Text style={styles.backupButtonText}>Export copy</Text></Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Choose safety copy" disabled={libraryUnavailable} accessibilityState={{ disabled: libraryUnavailable, busy: action === 'choose-copy' }} style={styles.backupButton} onPress={chooseSafetyCopy}><Text style={styles.backupButtonText}>{action === 'choose-copy' ? 'Checking…' : 'Choose a copy'}</Text></Pressable>
           </View>
           <Text style={styles.guideIntro}>Up to 48 MB per ZIP file. Export closes the reader while preparing a consistent copy. A sharing destination must save the file before you leave its save flow.</Text>
@@ -313,7 +370,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
             <Text style={styles.guideIntro}>{safetyCopy.summary.books} books · {safetyCopy.summary.originals} original EPUBs · {safetyCopy.summary.readable} with reading text{ '\n' }{safetyCopy.summary.highlights} notes/highlights · {safetyCopy.summary.vocabulary} vocabulary cards · {safetyCopy.summary.bookmarks} bookmarks</Text>
             <Pressable accessibilityRole="checkbox" accessibilityLabel="Recover matching editions without duplicate books" accessibilityState={{ checked: recoverMatching, disabled: busy }} disabled={busy} onPress={() => setRecoverMatching(value => !value)} style={styles.helpRow}><Text style={styles.helpText}>{recoverMatching ? '☑' : '☐'} Recover matching editions</Text></Pressable>
             <Text style={styles.guideIntro}>{recoverMatching ? 'Matching identifiers and editions recover missing files. Current progress and existing notes take priority; removed records stay removed. Different or older editions become separate copies.' : 'Every book becomes a separate copy. Repeating restore adds more copies.'}</Text>
-            <Text style={styles.guideIntro}>Books without reading text need their original EPUB.</Text>
+            <Text style={styles.guideIntro}>Books without reading text need the original file.</Text>
             <Pressable accessibilityRole="checkbox" accessibilityLabel="Use reading settings from safety copy" accessibilityState={{ checked: restorePreferences, disabled: busy }} disabled={busy} onPress={() => setRestorePreferences(value => !value)} style={styles.helpRow}><Text style={styles.helpText}>{restorePreferences ? '☑' : '☐'} Use its reading settings</Text></Pressable>
             <View style={styles.backupActions}>
               <Pressable accessibilityRole="button" accessibilityLabel={recoverMatching ? "Recover books from safety copy" : "Restore safety copy as separate books"} disabled={libraryUnavailable} accessibilityState={{ disabled: libraryUnavailable }} style={styles.backupButton} onPress={() => { if (!pending.current && libraryStatus === 'ready') onRestoreSafetyCopy(safetyCopy, restorePreferences, recoverMatching); }}><Text style={styles.backupButtonText}>{recoverMatching ? 'Recover books' : 'Restore copies'}</Text></Pressable>
@@ -334,7 +391,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
 
             <Text style={styles.step}>Account backup</Text>
             <Text style={styles.stepBody}>
-              Account library backup saves the book list and basic reading progress. It does not contain your original EPUB files or a complete copy of your saved work. Keep a portable safety copy for those.
+              Account library backup saves the book list and basic reading progress. It excludes reading files and some saved work. Keep a portable safety copy for those.
             </Text>
 
             <Text style={styles.step}>Sign-in trouble</Text>
@@ -439,7 +496,7 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     borderRadius: 8,
   },
   authDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.emerald },
-  authBadgeText: { fontFamily: F.sansSemi, fontSize: 11, color: colors.emerald },
+  authBadgeText: { fontFamily: F.sansSemi, fontSize: 12, color: colors.onSurface },
   signOut: { fontFamily: F.sansMedium, fontSize: 11, color: colors.primary },
   libraryBackup: {
     width: '100%',

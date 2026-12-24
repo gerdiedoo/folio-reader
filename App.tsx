@@ -18,7 +18,7 @@ import {
 } from '@expo-google-fonts/manrope';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav } from './src/components/BottomNav';
@@ -50,9 +50,9 @@ import { saveBookCover, type BookCoverDraft, type CoverSaveResult } from './src/
 import { type BookRemovalResult } from './src/lib/bookRemoval';
 import { applyReadingPosition, createReadingProgressWriter, savedReadingPosition } from './src/lib/readingPosition';
 import { readingChapters, readingChapterIndex } from './src/lib/bookChapters';
-import { backupBookKey, backupProgressNotice, hasBackupReadingProgress, libraryBackupEntry, matchingLibraryBackupEntry, restoreLibraryProgress } from './src/lib/libraryBackup';
+import { backupBookKey, backupProgressNotice, hasBackupReadingProgress, libraryBackupEntry, importBackupWithin, matchingLibraryBackupEntry, restoreLibraryProgress } from './src/lib/libraryBackup';
 import { hasPendingRestore, recoverPortableRestore, removeBooksWithRecovery } from './src/lib/backupRecovery';
-import { choosePortableBackup, exportPortableBackup, importPortableBackup } from './src/lib/portableBackupNative';
+import { shareOriginal, choosePortableBackup, exportPortableBackup, importPortableBackup } from './src/lib/portableBackupNative';
 import type { PreparedBackup } from './src/lib/portableBackup';
 import { useReaderSettings } from './src/lib/useReaderSettings';
 import { createBookmark, createBookmarkStore, findBookmarkPage } from './src/lib/bookmarks';
@@ -79,7 +79,7 @@ import {
   rememberAdded as rememberAddedForStore,
   LibraryBackupEntry,
 } from './src/lib/catalog';
-import { handleAuthCallback, signInWithGoogle, signOutSupabase, supabase, toUserProfile, SUPABASE_URL } from './src/lib/supabase';
+import { handleAuthCallback, readDeviceIdentity, signInWithGoogle, signOutSupabase, supabase, toUserProfile, SUPABASE_URL } from './src/lib/supabase';
 import * as Linking from 'expo-linking';
 import { watchNativeAuth } from './src/lib/nativeAuth';
 import { colors, NAV_SPACE } from './src/theme';
@@ -103,23 +103,22 @@ import {
   SourceAnchor,
 } from './src/types';
 
-function getLocalDateKey(): string {
-  const today = new Date();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  return `${today.getFullYear()}-${month}-${day}`;
-}
+import { DeviceLock, LockContext } from './src/components/DeviceLock';
+import { verifyRepair } from './src/lib/bookRepair';
+import { parseLocalBook } from './src/lib/localBook';
+import { localDay, readingDay, addReadingMinutes } from './src/lib/readingClock';
 
-type PortableJob = { kind: 'export'; includeOriginals: boolean } | { kind: 'restore'; backup: PreparedBackup; preferences: boolean; recoverMatching?: boolean } | { kind: 'remove'; bookIds: readonly string[]; recoveryIds?: readonly string[] };
+type PortableJob = { kind: 'export'; includeOriginals: boolean; ids?: string[] } | { kind: 'restore'; backup: PreparedBackup; preferences: boolean; recoverMatching?: boolean } | { kind: 'remove'; bookIds: readonly string[]; recoveryIds?: readonly string[] };
 interface ReadingSpaceProps { user: UserProfile | null; scope: string; hasLegacyData: boolean; authError?: string; onClearAuthError?: () => void }
 function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onPortableJob, onRemovalJob, removalNotice }: ReadingSpaceProps & { removalNotice?: string; onPortableJob: (job: PortableJob) => void; onRemovalJob: (bookIds: readonly string[], recoveryIds?: readonly string[]) => Promise<BookRemovalResult> }) {
   const storage = useMemo(() => createReplicatedStore(createLocalStore(scope), randomUUID, Boolean(user)), [scope]);
+  const lock = useContext(LockContext);
   const { loadJSON, removeBookFiles, saveJSON, savePages } = storage;
   const epubSources = useEpubSourcePreferences(storage);
   const pageCache = useMemo(() => createBookPageCache(storage.loadPages, 2), [storage]);
   const libraryStore = useMemo(() => createLibraryStore(storage), [storage]);
   const cloud = useMemo(() => createSyncAccountRepository(supabase, user?.id ?? null, storage), [user?.id, storage]);
-  const { fetchBooksFromSupabase, fetchReadingGoalFromSupabase, fetchLibraryBackup, saveLibraryBackup, upsertBookToSupabase, upsertReadingGoalToSupabase } = cloud;
+  const { fetchLibraryBackup, saveLibraryBackup, upsertBookToSupabase, upsertReadingGoalToSupabase } = cloud;
   const { message: toastMessage, showMessage: showToast } = useFeedbackMessage();
   useEffect(() => { if (removalNotice) showToast(removalNotice); }, [removalNotice, showToast]);
   const highlightArchive = useHighlightArchive(storage, cloud, showToast);
@@ -141,6 +140,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
   const [activeTab, setActiveTab] = useState<TabType>('library');
   const [books, setBooks] = useState<Book[]>(INITIAL_BOOKS);
+  const inspectFiles = useCallback(() => storage.backupInventory(books), [storage, books]);
   const booksRef = useRef(books);
   booksRef.current = books;
   const spaceActive = useRef(true);
@@ -276,7 +276,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     [isImmersiveMode]
   );
 
-  // ---- Local-first hydration, then Supabase merge, then auth listener ----
+  // Device hydration runs independently of the account synchronization cycle.
   useEffect(() => {
     let cancelled = false;
 
@@ -296,7 +296,6 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       if (cancelled) return;
 
       if (lBooks?.length) { booksRef.current = lBooks; setBooks(lBooks); }
-      if (lGoal) setReadingGoal(lGoal);
       if (lRecoveryBooks) setRecoveryBooks(lRecoveryBooks);
 
       // Presence metadata is cheap; parse only the book the reader actually opens.
@@ -311,46 +310,15 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       if (libraryLoadState.current !== 'error') { libraryLoadState.current = 'ready'; setLibraryStatus('ready'); }
       if (lBooks?.length) setCurrentBookId(lBooks[0].id);
 
-      // Remote data (cloud wins for items it has, local-only items are kept)
-      let mergedGoal = lGoal ?? INITIAL_GOAL;
-      try {
-        const [sbBooks, sbGoal] = await Promise.all([
-          fetchBooksFromSupabase(),
-          fetchReadingGoalFromSupabase(),
-        ]);
-        if (cancelled) return;
-
-        if (sbBooks?.length && libraryLoadState.current === 'ready') {
-          const snapshot = await libraryStore.mergeRemote(sbBooks);
-          if (cancelled) return;
-          const incoming = snapshot.books;
-          setBooks(previous => {
-            const map = new Map(previous.map(book => [book.id, book]));
-            incoming.forEach(book => { if (!removedLibraryIds.current.has(book.id) && !map.has(book.id)) map.set(book.id, book); });
-            return Array.from(map.values()).filter(book => !removedLibraryIds.current.has(book.id));
-          });
-          if (snapshot.skipped) showToast('Some cloud book records could not be read. Device copies have been kept.');
-        }
-        if (sbGoal) {
-          mergedGoal = sbGoal;
-          setReadingGoal(sbGoal);
-        }
-      } catch (err) {
-        console.warn('Initial Supabase fetch note:', err);
-      }
-
-      if (!cancelled) {
-        const todayKey = getLocalDateKey();
-        readingDayKeyRef.current = todayKey;
-        await saveJSON('readingDay', todayKey);
-        if (lReadingDay !== todayKey) {
-          const resetGoal = { ...mergedGoal, minutesReadToday: 0 };
-          readingGoalRef.current = resetGoal;
-          setReadingGoal(resetGoal);
-          void upsertReadingGoalToSupabase(resetGoal);
-        }
-        setHydrated(true);
-      }
+      // Account sync pulls books through the libraryArchive subscription.
+      // Reading counters are device-local and never wait for a network call.
+      const todayKey = localDay();
+      readingDayKeyRef.current = todayKey;
+      const goal = lGoal ?? INITIAL_GOAL;
+      readingGoalRef.current = readingDay(goal, todayKey, lReadingDay ?? undefined);
+      setReadingGoal(readingGoalRef.current);
+      setHydrated(true);
+      void saveJSON('readingDay', todayKey);
     })();
 
     return () => { cancelled = true; };
@@ -371,7 +339,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
     const tick = () => {
       const readerVisible =
-        activeTab === 'reading' &&
+        !lock?.locked && activeTab === 'reading' &&
         !!currentBookId &&
         !!customPagesMap[currentBookId]?.length &&
         !communityOpen &&
@@ -379,23 +347,23 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
         !isSettingsSheetOpen &&
         !dictionaryState.isOpen &&
         !flashcardItem;
-      if (AppState.currentState !== 'active' || !readerVisible) {
-        lastReadingTickRef.current = null;
-        return;
-      }
-
       const now = Date.now();
-      const todayKey = getLocalDateKey();
+      const todayKey = localDay();
       if (readingDayKeyRef.current !== todayKey) {
         readingDayKeyRef.current = todayKey;
         readingSecondsRef.current = 0;
         reportedReadingMinutesRef.current = 0;
         void saveJSON('readingDay', todayKey);
-        const resetGoal = { ...readingGoalRef.current, minutesReadToday: 0 };
+        const resetGoal = readingDay(readingGoalRef.current, todayKey);
         readingGoalRef.current = resetGoal;
         setReadingGoal(resetGoal);
         void upsertReadingGoalToSupabase(resetGoal);
-        lastReadingTickRef.current = now;
+        lastReadingTickRef.current = readerVisible && AppState.currentState === 'active' ? now : null;
+        return;
+      }
+
+      if (AppState.currentState !== 'active' || !readerVisible) {
+        lastReadingTickRef.current = null;
         return;
       }
 
@@ -411,10 +379,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       if (newlyReadMinutes <= 0) return;
 
       reportedReadingMinutesRef.current = totalMinutes;
-      const updatedGoal = {
-        ...readingGoalRef.current,
-        minutesReadToday: readingGoalRef.current.minutesReadToday + newlyReadMinutes,
-      };
+      const updatedGoal = addReadingMinutes(readingGoalRef.current, todayKey, newlyReadMinutes);
       readingGoalRef.current = updatedGoal;
       setReadingGoal(updatedGoal);
       void upsertReadingGoalToSupabase(updatedGoal);
@@ -440,6 +405,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     activeTab,
     currentBookId,
     customPagesMap,
+    lock?.locked,
     dictionaryState.isOpen,
     flashcardItem,
     hydrated,
@@ -475,7 +441,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   const handleRestoreImportedProgress = async (book: Book, pages: BookContentPage[]): Promise<Book> => {
     if (!user) return book;
     try {
-      const backup = await fetchLibraryBackup(user.id);
+      const backup = await importBackupWithin(fetchLibraryBackup(user.id));
       const matchingEntry = matchingLibraryBackupEntry(book, backup ?? []);
       if (!matchingEntry) return book;
       const result = restoreLibraryProgress(book, matchingEntry, pages);
@@ -646,6 +612,38 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
   useEffect(() => { if (hydrated && activeTab === 'reading' && currentBookId && !books.some(book => book.id === currentBookId)) { navigationGeneration.current++; setActiveTab('library'); showToast('This book was removed from your account. Library has been updated.'); } }, [books, currentBookId, hydrated, activeTab, showToast]);
 
   // ---- Actions ----
+  const repairing = useRef(false);
+  const repairBook = async (book: Book, chosen?: { uri: string; name: string }) => {
+    if (repairing.current || removingBook.current || libraryLoadState.current !== 'ready') return;
+    repairing.current = true;
+    setOpeningBookId(book.id);
+    let temp: Book | undefined;
+    try {
+      const uri = chosen?.uri ?? storage.savedOriginal(book.id);
+      if (!uri) throw Error('Original unavailable. Choose the matching file on this device.');
+      const result = await parseLocalBook(uri, chosen?.name ?? 'original.epub', storage);
+      temp = result.book;
+      const current = booksRef.current.find(item => item.id === book.id);
+      if (!current || !spaceActive.current) return;
+      verifyRepair(current, temp, result.pages);
+      await storage.repairPages(book.id, result.pages, temp.fileLocation!, async fileLocation => {
+        if (!spaceActive.current) throw Error('Reading space changed.');
+        const snapshot = await libraryStore.patch(book.id, { fileLocation, isDownloaded: true });
+        if (spaceActive.current) { booksRef.current = snapshot.books; setBooks(snapshot.books); }
+      });
+      if (!spaceActive.current) return;
+      pageCache.put(book.id, result.pages);
+      setAvailableBookIds(ids => [...new Set([...ids, book.id])]);
+      setCustomPagesMap(pageCache.snapshot()); setReadingLoadError(null);
+      showToast('Reading text repaired. Your progress and notes are unchanged.');
+    } catch (error) {
+      if (spaceActive.current) showToast(error instanceof Error ? error.message : 'Could not repair this book.');
+    } finally {
+      if (temp) storage.removeBookFiles(temp.id, temp.coverUrl);
+      repairing.current = false;
+      if (spaceActive.current) setOpeningBookId(null);
+    }
+  };
   const prepareBook = async (bookId: string): Promise<BookContentPage[] | null> => {
     const generation = ++navigationGeneration.current;
     setOpeningBookId(bookId); setReadingLoadError(null);
@@ -663,6 +661,8 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       if (spaceActive.current && generation === navigationGeneration.current) {
         pageCache.pin(currentBookId || undefined);
         const message = error instanceof Error ? error.message : 'This book could not be opened. Try again.';
+        setAvailableBookIds(ids => ids.filter(id => id !== bookId));
+        setBookDetailsId(bookId); setActiveTab('library');
         setReadingLoadError(message); showToast(message);
       }
       return null;
@@ -789,7 +789,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
     lexiconArchive.mastery(id, newLevel);
 
   const handleAddEpubBook = async (newBook: Book, newPages: BookContentPage[]) => {
-    newBook = { ...newBook, addedAt: newBook.addedAt || new Date().toISOString() };
+    newBook = { ...newBook, coverStyle: newBook.coverStyle === 'typographic' ? 'typographic' : undefined, addedAt: newBook.addedAt || new Date().toISOString() };
     await importCommitterRef.current!(newBook, newPages);
     pageCache.put(newBook.id, newPages);
     setCustomPagesMap(pageCache.snapshot());
@@ -858,7 +858,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
   const handleRemoveBooks = async (bookIds: readonly string[], recoveryIds: readonly string[] = []): Promise<BookRemovalResult> => {
     if (!spaceActive.current || (!bookIds.length && !recoveryIds.length) || bookIds.some(id => !booksRef.current.some(item => item.id === id)) || recoveryIds.some(id => !recoveryBooks.some(item => item.id === id))) return { removed: false, message: 'A selected book is no longer available in this Library. Check your selection.' };
-    if (savingCover.current) return { removed: false, message: 'The book changes are still saving. Try removal again shortly.' };
+    if (savingCover.current || repairing.current) return { removed: false, message: 'The book changes are still saving. Try removal again shortly.' };
     if (removingBook.current) return { removed: false, message: 'Another book removal is still in progress. Try again shortly.' };
     if (libraryLoadState.current !== 'ready') {
       return { removed: false, message: libraryLoadState.current === 'error'
@@ -902,7 +902,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       renderLibrary={local => <LibraryBookDetails key={local.id} selectedBook={local} libraryStatus={libraryStatus}
         available={availableBookIds.includes(local.id)} openingBookId={openingBookId}
         renderCommunity={ratings} globalCoverStyle={settings.defaultCoverStyle || 'image'} onOpenBook={read}
-        onPrepareReadingCopy={prepare} onSetBookFinished={handleSetBookFinished}
+        onRepairBook={repairBook} onPrepareReadingCopy={prepare} onSetBookFinished={handleSetBookFinished}
         onUpdateBookCover={handleUpdateBookCover} onRemoveBook={id => handleRemoveBooks([id])}
         bottomInset={insets.bottom} onBack={back} />}
       renderBrowse={catalog => <BrowseBooksScreen key={catalog.id} embedded initialBook={catalog}
@@ -964,6 +964,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onSelectBook={id => { navigationGeneration.current++; setOpeningBookId(null); setBookDetailsId(id); }}
             readingGoal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
             globalCoverStyle={settings.defaultCoverStyle || 'image'}
+            onRepairBook={repairBook}
+            spaceLabel={user?.fullName || 'Guest'}
+            syncLabel={user ? accountSync.status.pending ? `${accountSync.status.pending} pending sync` : accountSync.lastVerifiedAt ? `Checked ${new Date(accountSync.lastVerifiedAt).toLocaleTimeString()}` : 'Sync unconfirmed' : 'Device only'}
             onOpenBook={handleOpenBook}
             onAddEpubBook={handleAddEpubBook}
             onIncomingBookSaved={id => { if (activeTab === 'library') setBookDetailsId(id); }}
@@ -1052,6 +1055,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
 
         {showingAccount && (
           <AccountScreen
+            lock={lock}
             goal={{ ...readingGoal, booksFinishedYear: finishedThisYear(books) }}
             hasLegacyData={hasLegacyData}
             authError={authError}
@@ -1064,7 +1068,9 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
             onBackupLibrary={handleBackupLibrary}
             onRestoreLibrary={handleRestoreLibrary}
             onChooseSafetyCopy={choosePortableBackup}
-            onExportSafetyCopy={includeOriginals => onPortableJob({ kind: 'export', includeOriginals })}
+            inspectFiles={inspectFiles}
+            onShareOriginal={id => shareOriginal(storage, id)}
+            onExportSafetyCopy={(includeOriginals, ids) => onPortableJob({ kind: 'export', includeOriginals, ids })}
             onRestoreSafetyCopy={(backup, preferences, recoverMatching) => onPortableJob({ kind: 'restore', backup, preferences, recoverMatching })}
             syncSummary={accountSync.summary}
             lastVerifiedAt={accountSync.lastVerifiedAt}
@@ -1148,6 +1154,7 @@ function FolioApp({ user, scope, hasLegacyData, authError, onClearAuthError, onP
       }} />}
       {dictionaryState.isOpen && (
         <DictionaryModal
+          savedCards={lexicon}
           initialWord={dictionaryState.word}
           contextPassage={dictionaryState.context}
           bookId={dictionaryState.bookId ?? ''}
@@ -1217,7 +1224,7 @@ function ReadingSpace(props: ReadingSpaceProps) {
         try { await createLibraryStore(storage).cleanupFiles(storage.removeBookFiles); } catch { /* The persisted cleanup list remains. */ }
         if (!active) return;
         if (job?.kind === 'export') {
-          await exportPortableBackup(storage, job.includeOriginals);
+          await exportPortableBackup(storage, job.includeOriginals, job.ids);
           if (active) { setMessage('Safety copy prepared. Check that your chosen destination saved the ZIP file.'); setPhase('done'); }
         } else if (job?.kind === 'restore') {
           await importPortableBackup(storage, job.backup, job.preferences, job.recoverMatching);
@@ -1291,7 +1298,7 @@ function AccountBoundary() {
   useEffect(() => watchAccountSession(supabase.auth, session => {
     setIdentity({ user: session?.user ? toUserProfile(session.user) : null });
     setError(false);
-  }, () => setError(true)), [attempt]);
+  }, () => setError(true), readDeviceIdentity), [attempt]);
   if (!identity) return (
     <View style={[styles.app, styles.center]}>
       {error ? <>
@@ -1307,7 +1314,7 @@ function AccountBoundary() {
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     EBGaramond_400Regular,
     EBGaramond_400Regular_Italic,
     EBGaramond_500Medium,
@@ -1320,7 +1327,7 @@ export default function App() {
     Literata_600SemiBold,
   });
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !fontError) {
     return (
       <View style={[styles.app, styles.center]}>
         <ActivityIndicator color={colors.primary} />
@@ -1331,7 +1338,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <MotionPreferencesProvider>
-        <AccountBoundary />
+        <DeviceLock><AccountBoundary /></DeviceLock>
       </MotionPreferencesProvider>
     </SafeAreaProvider>
   );

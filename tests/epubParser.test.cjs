@@ -61,7 +61,7 @@ function parser(bytes, { copyFails = false, cleanupFails = false, coverWrites = 
       return require(name);
     },
   }, { filename: 'epubParser.js' });
-  return { parse: () => exports.parseEpubFile('file:///input.epub', 'input.epub'), refresh: pages => exports.refreshEpubChapters('file:///input.epub', pages), writes };
+  return { preview: () => exports.previewEpubCover('file:///input.epub'), parse: () => exports.parseEpubFile('file:///input.epub', 'input.epub'), refresh: pages => exports.refreshEpubChapters('file:///input.epub', pages), writes };
 }
 
 function paragraphs(result) {
@@ -337,4 +337,81 @@ test('EPUB 2 empty id/name anchors resolve to the following heading and old cach
  assert.ok(readingChapters(refreshed).some(chapter=>chapter.title==='Chapter 1: First light'));
  assert.ok(readingChapters(refreshed).some(chapter=>chapter.title==='Chapter 6: Far shore'));
  assert.equal(f.writes.length,writes);
+});
+
+test('preview recovers the declared cover from the stored EPUB without saving any files', async () => {
+  const zip = await JSZip.loadAsync(await fixture('<p>Hello</p>'));
+  zip.file('EPUB/content.opf', '<package><metadata><meta name="cover" content="front"/></metadata><manifest><item id="front" href="front.xhtml" media-type="application/xhtml+xml"/></manifest></package>');
+  zip.file('EPUB/front.xhtml', '<html><body><img src="art.jpg"/></body></html>');
+  zip.file('EPUB/art.jpg', Uint8Array.of(255,216,255));
+  const input = parser(await zip.generateAsync({ type: 'uint8array' }));
+  assert.equal((await input.preview()).uri, 'data:image/jpeg;base64,/9j/');
+  assert.deepEqual(input.writes, []);
+  assert.equal(await parser(await fixture('<p>Text only</p>')).preview(), null);
+});
+
+test('offline document conversions survive the real EPUB parser with stable editions', async () => {
+  const { readingCopy } = require('./loadTypeScript.cjs').loadTypeScript('./src/lib/documentImport.ts');
+  const docx = new JSZip().file('word/document.xml','<w:document><w:body><w:p><w:r><w:t>Hel</w:t></w:r><w:r><w:t>lo</w:t></w:r></w:p></w:body></w:document>');
+  for (const [name, data, expected] of [
+    ['Sample.TXT', 'Two < three & four\r\n你好', ['Two < three & four','你好']],
+    ['Sample.md', '# Chapter 1\n\nOne line.', ['Chapter 1','One line.']],
+    ['Sample.xhtml', '<html><head><title>Test</title></head><body><script>ignore</script><h1>Chapter</h1><p>One <em>line</em>.</p><img src="https://example.org/remote"/></body></html>', ['Chapter','One line.']],
+    ['Sample.fb2', '<FictionBook><body><section><title><p>Title</p></title><p>Привет</p></section></body></FictionBook>', ['Title','Привет']],
+    ['Sample.docx', await docx.generateAsync({ type: 'uint8array' }), ['Hello']],
+  ]) {
+    const bytes = Buffer.from(data);
+    const copy = await readingCopy(name, bytes);
+    assert.deepEqual(copy, await readingCopy(name, bytes));
+    const result = await parser(copy).parse();
+    assert.deepEqual(paragraphs(result), expected, name);
+    assert.ok(result.book.documentFingerprint);
+  }
+  await assert.rejects(readingCopy('x.pdf', Buffer.from('PDF')), /supported/);
+  await assert.rejects(readingCopy('x.txt', Buffer.from([0,1,2])), /UTF-8/);
+  await assert.rejects(readingCopy('x.html', Buffer.from('<script>foo</script>')), /No readable/);
+  await assert.rejects(readingCopy('x.txt', Buffer.alloc(4194305)), /limit/);
+});
+
+test('EPUB 2 guide artwork takes precedence over unrelated illustrations', async () => {
+  const zip = await JSZip.loadAsync(await fixture('<p>Hello</p>'));
+  zip.file('EPUB/content.opf', '<package><manifest><item id="first" href="map.png" media-type="image/png"/></manifest><guide><reference type="cover" href="pages/title.html#front"/></guide></package>');
+  zip.file('EPUB/pages/title.html', '<html><body><img src="../art.jpg"/></body></html>');
+  zip.file('EPUB/art.jpg', Uint8Array.of(255,216,255));
+  const input = parser(await zip.generateAsync({ type: 'uint8array' }));
+  assert.equal((await input.preview()).ext, 'jpg');
+});
+
+test('picker passes EPUB through and clears converted cache files after success and failure', async () => {
+  const files = new Map([['file:///my.txt', Buffer.from('First line')], ['file:///my.epub', await fixture('<p>Original</p>')]]);
+  const originalPaths = [...files.keys()];
+  class File {
+    constructor(...segments) { this.uri = segments.join('/'); }
+    get size() { return files.get(this.uri).length; }
+    get exists() { return files.has(this.uri); }
+    async bytes() { return files.get(this.uri); }
+    create() { assert.ok(!this.exists); files.set(this.uri, Buffer.alloc(0)); }
+    write(bytes) { files.set(this.uri, bytes); }
+    delete() { files.delete(this.uri); }
+  }
+  const exports = {};
+  let failCopy = false;
+  const modules = {
+    'expo-file-system': { File, Paths: { cache: 'file:///cache' } },
+    'expo-crypto': { randomUUID: () => 'test' },
+    './documentImport': require('./loadTypeScript.cjs').loadTypeScript('./src/lib/documentImport.ts'),
+    './epubParser': { parseEpubFile: async uri => parser(files.get(uri), { copyFails: failCopy }).parse() },
+  };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/localBook.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports, require: name => modules[name], console });
+  const parsed = await exports.parseLocalBook(originalPaths[0], 'my.txt', {});
+  assert.equal(parsed.book.fileFormat, 'TXT (text copy)');
+  assert.deepEqual(paragraphs(parsed), ['First line']);
+  assert.deepEqual([...files.keys()], originalPaths);
+  const epub = await exports.parseLocalBook(originalPaths[1], 'my.epub', {});
+  assert.equal(epub.book.fileFormat, 'EPUB');
+  failCopy = true;
+  await assert.rejects(exports.parseLocalBook(originalPaths[0], 'my.txt', {}), /Could not save/);
+  assert.deepEqual([...files.keys()], originalPaths);
 });

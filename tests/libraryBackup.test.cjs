@@ -106,3 +106,10 @@ test('a restored book retains its original add date even when no reading positio
   assert.equal(formatAddedDate('Added just now', legacyId.replace('epub-', 'hl-')), formatAddedDate(addedAt, 'new-id'));
   assert.equal(formatAddedDate('Added just now', 'unknown'), 'Unknown');
 });
+
+test('local import is bounded even if the session or cloud backup never responds', async () => {
+  const { importBackupWithin } = require('./loadTypeScript.cjs').loadTypeScript('./src/lib/libraryBackup.ts');
+  await assert.rejects(importBackupWithin(new Promise(() => {}), 5), /timed out/);
+  const rows = [{ title: 'Existing', author: 'Author' }];
+  assert.equal(await importBackupWithin(Promise.resolve(rows)), rows);
+});
