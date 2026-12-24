@@ -277,9 +277,11 @@ def check_book_editor():
     replace_editor_text('Book author','Edited Folio author')
     adb('shell','input','keyevent','KEYCODE_BACK')
     tap_scrolled('Typographic cover');tap_scrolled('sage cover color');screenshot('12-edited-book-preview')
-    tap('Save book changes');find('Edited Folio journey by Edited Folio author.',contains=True)
+    tap('Save book changes')
+    # Two newer incoming books can put the edited row below the fold.
+    reveal_library_book('Edited Folio journey by Edited Folio author.')
     adb('shell','am','force-stop',PACKAGE);launch();find('Folio Library')
-    find('Edited Folio journey by Edited Folio author.',contains=True)
+    reveal_library_book('Edited Folio journey by Edited Folio author.')
     edited=library_record(expected_title='Edited Folio journey')
     assert edited['id']==original['id'] and edited['author']=='Edited Folio author', 'Metadata edit changed book identity or lost the author'
     assert edited['currentPage']==original['currentPage'] and edited.get('readingPosition')==original.get('readingPosition'), 'Editing metadata changed reading progress'
@@ -292,7 +294,7 @@ def check_book_editor():
     adb('shell','input','keyevent','KEYCODE_BACK')
     replace_editor_text('Book author','Folio test fixture')
     adb('shell','input','keyevent','KEYCODE_BACK');tap_scrolled('Illustrated cover');tap('Save book changes')
-    find('Folio device journey by Folio test fixture.',contains=True)
+    reveal_library_book('Folio device journey by Folio test fixture.')
     (OUT/'book-editor-check.json').write_text(json.dumps({'passed':True,'checks':['title and author edit','combined cover save','process restart persistence','same book identity and reading position']},indent=2))
 
 def native_library_books():

@@ -62,7 +62,7 @@ jobs:
         id: matching-apk
         if: github.event_name == 'push'
         run: |
-          baseline=7f1d5aa4c5195e137184337f64f74ecce5d861ca
+          baseline=06c084411de38ed174d0aaef96ee3b192c32f216
           if git fetch --no-tags --depth=1 origin "$baseline"; then
             if [ "$(node scripts/compare-apk-inputs.cjs "$baseline" main)" = true ]; then
               echo 'eligible=true' >> "$GITHUB_OUTPUT"
@@ -75,8 +75,8 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7, Node 24
         with:
-          name: folio-main-apk-1.1.6
-          run-id: 47353782264
+          name: folio-main-apk-1.1.11
+          run-id: 51609508494
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Check Expo authentication is configured
@@ -135,6 +135,18 @@ jobs:
           echo "version=$actual_version" >> "$GITHUB_OUTPUT"
           build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$build_tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/folio.apk"
+      - name: Check release permissions and bundled offline code
+        run: |
+          apk="$RUNNER_TEMP/folio.apk"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest permissions "$apk" > "$RUNNER_TEMP/permissions.txt"
+          if grep -Fq 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/permissions.txt"; then
+            echo '::error::Unexpected microphone permission in Folio'
+            exit 1
+          fi
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
+          grep -Fx 'assets/index.android.bundle' "$RUNNER_TEMP/apk-files.txt"
+          sha256sum "$apk"
       - name: Upload main Folio APK
         id: apk
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
