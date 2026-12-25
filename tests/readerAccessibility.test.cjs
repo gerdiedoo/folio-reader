@@ -2071,6 +2071,16 @@ test('Library Recent and Continue Reading use reading date and device text; Down
   assert.deepEqual(labelled(root, '2-column grid').accessibilityState, { selected: false }); f.h.unmount();
 });
 
+test('Library header keeps Browse and Import available without a file formats row', () => {
+  const f = libraryHarness();
+  const list = elements(f.render()).find(node => node.props?.testID === 'library-collection');
+  const header = list.props.ListHeaderComponent;
+  assert.equal(labelled(header, 'Browse books').disabled, false);
+  assert.equal(labelled(header, 'Import file').disabled, false);
+  assert.doesNotMatch(renderedText(header), /Supported file formats|EPUB up to/i);
+  f.h.unmount();
+});
+
 test('Library header search requests show a fixed input, reset stale filters, and preserve input through grid changes', () => {
   let handled = 0;
   const f = libraryHarness({ onSearchRequestHandled: () => handled++ }); let root = f.render();

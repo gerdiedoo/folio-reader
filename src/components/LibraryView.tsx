@@ -147,7 +147,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   bottomInset,
 }) => {
   const { width, fontScale } = useWindowDimensions();
-  const [showFormats, setShowFormats] = useState(false);
   const summaryStacked = width < 350 || fontScale > 1.25;
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -629,13 +628,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <Text style={styles.importText}>{importing ? 'Reading…' : 'Import file'}</Text>
         </Pressable>
       </View>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showFormats }} onPress={() => setShowFormats(!showFormats)}
-        style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ ...type.labelSm, color: colors.primary }}>{showFormats ? 'Hide supported formats' : 'Supported file formats'}</Text>
-      </Pressable>
-      {showFormats && <Text style={{ ...type.bodySm, color: colors.muted }}>
-        EPUB up to 64 MB. Text copies from UTF-8 TXT, Markdown, HTML and FB2 up to 4 MB or DOCX up to 16 MB. Keep your original for images and layout.
-      </Text>}
       </>}
 
       {/* Saved passages sit beside collection filters, without a separate shortcut row. */}
